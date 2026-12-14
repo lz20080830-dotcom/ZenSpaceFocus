@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">禅静空间</string>
+    <string name="accessibility_service_label">禅静空间专注守护</string>
+    <string name="accessibility_service_description">用于在超禅和轻禅专注期间检测前台应用切换，将非允许应用拦回专注界面。纯本地运行，不收集任何数据。</string>
+    <string name="device_admin_label">禅静空间强制锁屏</string>
+    <string name="device_admin_description">仅包含强制锁屏（force-lock）策略：超禅期间若连续尝试切出逃逸，直接息屏锁屏，辅助防止绕过。</string>
+</resources>

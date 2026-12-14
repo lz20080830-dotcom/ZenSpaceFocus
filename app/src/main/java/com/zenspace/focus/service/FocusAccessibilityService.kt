@@ -1,0 +1,175 @@
+package com.zenspace.focus.service
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityEvent
+import com.zenspace.focus.MainActivity
+import com.zenspace.focus.ZenFocusApp
+import com.zenspace.focus.domain.model.FocusMode
+import com.zenspace.focus.util.DeviceAdminHelper
+import com.zenspace.focus.util.SystemPackages
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 专注守护无障碍服务：
+ * - 维护真实 Binder 连接态 `isServiceBound` 与响应式流 `serviceBoundFlow`，
+ *   彻底解决 vivo / Android 16 上系统设置仍显示「已开启」但服务已被回收的假阳性问题
+ * - 监听窗口切换事件，在超禅/轻禅期间拦截非允许应用并立即拉回专注界面
+ * - 超禅期间若 3 秒内连续触发 2 次以上违规切出，直接调用 DeviceAdmin 强制息屏锁屏
+ * - 严格保护系统桌面（如 vivo com.bbk.launcher2）与系统组件，绝不误杀系统进程
+ */
+class FocusAccessibilityService : AccessibilityService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var lastRedirectElapsedMs: Long = 0L
+    private var lastEscapeElapsedMs: Long = 0L
+    private var consecutiveEscapeCount: Int = 0
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        setBoundState(true)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        val cls = event.className?.toString()
+
+        val state = FocusRuntimeState.state.value
+        if (!state.isActive) {
+            consecutiveEscapeCount = 0
+            return
+        }
+        if (System.currentTimeMillis() >= state.endTimestampMs) return
+
+        when (state.mode) {
+            FocusMode.SUPER_ZEN -> {
+                if (SystemPackages.isAllowedInSuperZen(pkg, packageName, cls)) {
+                    if (pkg == packageName) consecutiveEscapeCount = 0
+                    return
+                }
+
+                if (pkg == "com.android.systemui" && state.shizukuLockActive) {
+                    scope.launch {
+                        (application as? ZenFocusApp)?.shizukuController?.collapseStatusBar()
+                    }
+                } else if (state.shizukuLockActive && isSafeToForceStopUserApp(pkg)) {
+                    scope.launch {
+                        (application as? ZenFocusApp)?.shizukuController?.forceStopPackage(pkg)
+                    }
+                }
+
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastEscapeElapsedMs <= 3000L) {
+                    consecutiveEscapeCount++
+                } else {
+                    consecutiveEscapeCount = 1
+                }
+                lastEscapeElapsedMs = now
+
+                bringFocusToFrontThrottled()
+
+                if (consecutiveEscapeCount >= 2 && DeviceAdminHelper.isAdminActive(this)) {
+                    consecutiveEscapeCount = 0
+                    DeviceAdminHelper.lockScreenNow(this)
+                }
+            }
+            FocusMode.LIGHT_ZEN -> {
+                if (SystemPackages.isAllowedInLightZen(pkg, packageName, state.allowedPackages)) return
+                bringFocusToFrontThrottled()
+            }
+        }
+    }
+
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        val state = FocusRuntimeState.state.value
+        if (!state.isActive || state.mode != FocusMode.SUPER_ZEN) {
+            return super.onKeyEvent(event)
+        }
+        if (System.currentTimeMillis() >= state.endTimestampMs) {
+            return super.onKeyEvent(event)
+        }
+        val keyCode = event?.keyCode ?: return super.onKeyEvent(event)
+        return when (keyCode) {
+            KeyEvent.KEYCODE_BACK,
+            KeyEvent.KEYCODE_HOME,
+            KeyEvent.KEYCODE_APP_SWITCH,
+            KeyEvent.KEYCODE_MENU,
+            -> {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    bringFocusToFrontThrottled()
+                }
+                true
+            }
+            else -> super.onKeyEvent(event)
+        }
+    }
+
+    private fun isSafeToForceStopUserApp(pkg: String): Boolean {
+        val lower = pkg.lowercase()
+        if (lower.contains("launcher") ||
+            lower.contains("systemui") ||
+            lower.contains("inputmethod") ||
+            lower.contains("shizuku") ||
+            pkg == "com.android.settings"
+        ) {
+            return false
+        }
+        return runCatching {
+            val appInfo = packageManager.getApplicationInfo(pkg, 0)
+            (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) == 0
+        }.getOrDefault(false)
+    }
+
+    private fun bringFocusToFrontThrottled() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRedirectElapsedMs < 250L) return
+        lastRedirectElapsedMs = now
+
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    override fun onInterrupt() {
+        // Service remains bound; keep flag true unless unbound/destroyed.
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        setBoundState(false)
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        setBoundState(false)
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        val isServiceBound = AtomicBoolean(false)
+        private val _serviceBoundFlow = MutableStateFlow(false)
+        val serviceBoundFlow: StateFlow<Boolean> = _serviceBoundFlow.asStateFlow()
+
+        private fun setBoundState(bound: Boolean) {
+            isServiceBound.set(bound)
+            _serviceBoundFlow.value = bound
+        }
+    }
+}

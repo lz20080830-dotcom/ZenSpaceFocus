@@ -1,0 +1,232 @@
+package com.zenspace.focus.data.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.zenspace.focus.domain.model.AmbientTrack
+import com.zenspace.focus.domain.model.FocusMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.zenPrefsDataStore: DataStore<Preferences> by preferencesDataStore(name = "zen_user_prefs")
+
+data class UserPrefs(
+    val lastMode: FocusMode = FocusMode.SUPER_ZEN,
+    val lastDurationMinutes: Int = 25,
+    val lastSpaceId: Long? = null,
+    val selectedQuoteText: String = "此刻只做一件事。",
+    val ambientEnabled: Boolean = false,
+    val ambientTrack: AmbientTrack = AmbientTrack.RAIN,
+    val ambientVolume: Float = 0.65f,
+    val nightAutoZenEnabled: Boolean = false,
+)
+
+/** 开启专注勿扰前保存的系统勿扰策略与中断过滤级别，还原成功后才清除。 */
+data class DndPolicyBackup(
+    val interruptionFilter: Int,
+    val priorityCategories: Int,
+    val priorityCallSenders: Int,
+    val priorityMessageSenders: Int,
+    val suppressedVisualEffects: Int,
+    val priorityConversationSenders: Int,
+)
+
+data class ActiveSessionSnapshot(
+    val sessionId: Long,
+    val mode: FocusMode,
+    val startTimestampMs: Long,
+    val endTimestampMs: Long,
+    val plannedDurationMin: Int,
+    val spaceId: Long?,
+    val previousDndFilter: Int,
+    val statusBarDisabledByApp: Boolean,
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= endTimestampMs
+}
+
+class UserPreferencesRepository(context: Context) {
+    private val dataStore = context.applicationContext.zenPrefsDataStore
+
+    private object Keys {
+        val LAST_MODE = stringPreferencesKey("last_mode")
+        val LAST_DURATION_MIN = intPreferencesKey("last_duration_min")
+        val LAST_SPACE_ID = longPreferencesKey("last_space_id")
+        val SELECTED_QUOTE_TEXT = stringPreferencesKey("selected_quote_text")
+        val AMBIENT_ENABLED = booleanPreferencesKey("ambient_enabled")
+        val AMBIENT_TRACK_ID = stringPreferencesKey("ambient_track_id")
+        val AMBIENT_VOLUME = floatPreferencesKey("ambient_volume")
+        val NIGHT_AUTO_ZEN_ENABLED = booleanPreferencesKey("night_auto_zen_enabled")
+
+        val ACTIVE_SESSION_ID = longPreferencesKey("active_session_id")
+        val ACTIVE_MODE = stringPreferencesKey("active_mode")
+        val ACTIVE_START_TS = longPreferencesKey("active_start_ts")
+        val ACTIVE_END_TS = longPreferencesKey("active_end_ts")
+        val ACTIVE_DURATION_MIN = intPreferencesKey("active_duration_min")
+        val ACTIVE_SPACE_ID = longPreferencesKey("active_space_id")
+        val PREVIOUS_DND_FILTER = intPreferencesKey("previous_dnd_filter")
+        val STATUS_BAR_DISABLED = booleanPreferencesKey("status_bar_disabled_by_app")
+
+        val DND_BACKUP_FILTER = intPreferencesKey("dnd_backup_filter")
+        val DND_BACKUP_CATEGORIES = intPreferencesKey("dnd_backup_categories")
+        val DND_BACKUP_CALL_SENDERS = intPreferencesKey("dnd_backup_call_senders")
+        val DND_BACKUP_MESSAGE_SENDERS = intPreferencesKey("dnd_backup_message_senders")
+        val DND_BACKUP_SUPPRESSED_EFFECTS = intPreferencesKey("dnd_backup_suppressed_effects")
+        val DND_BACKUP_CONVERSATION_SENDERS = intPreferencesKey("dnd_backup_conversation_senders")
+    }
+
+    val userPrefsFlow: Flow<UserPrefs> = dataStore.data.map { prefs ->
+        UserPrefs(
+            lastMode = FocusMode.fromNameOrDefault(prefs[Keys.LAST_MODE]),
+            lastDurationMinutes = (prefs[Keys.LAST_DURATION_MIN] ?: 25).coerceIn(1, 72 * 60),
+            lastSpaceId = prefs[Keys.LAST_SPACE_ID],
+            selectedQuoteText = prefs[Keys.SELECTED_QUOTE_TEXT] ?: "此刻只做一件事。",
+            ambientEnabled = prefs[Keys.AMBIENT_ENABLED] ?: false,
+            ambientTrack = AmbientTrack.fromIdOrDefault(prefs[Keys.AMBIENT_TRACK_ID]),
+            ambientVolume = (prefs[Keys.AMBIENT_VOLUME] ?: 0.65f).coerceIn(0f, 1f),
+            nightAutoZenEnabled = prefs[Keys.NIGHT_AUTO_ZEN_ENABLED] ?: false,
+        )
+    }
+
+    val activeSessionFlow: Flow<ActiveSessionSnapshot?> = dataStore.data.map { prefs ->
+        parseActiveSnapshot(prefs)
+    }
+
+    suspend fun getActiveSessionOnce(): ActiveSessionSnapshot? {
+        return parseActiveSnapshot(dataStore.data.first())
+    }
+
+    suspend fun isStatusBarDisabledFlagSet(): Boolean {
+        return dataStore.data.first()[Keys.STATUS_BAR_DISABLED] ?: false
+    }
+
+    suspend fun isNightAutoZenEnabledOnce(): Boolean {
+        return dataStore.data.first()[Keys.NIGHT_AUTO_ZEN_ENABLED] ?: false
+    }
+
+    private fun parseActiveSnapshot(prefs: Preferences): ActiveSessionSnapshot? {
+        val sessionId = prefs[Keys.ACTIVE_SESSION_ID] ?: return null
+        val endTs = prefs[Keys.ACTIVE_END_TS] ?: return null
+        return ActiveSessionSnapshot(
+            sessionId = sessionId,
+            mode = FocusMode.fromNameOrDefault(prefs[Keys.ACTIVE_MODE]),
+            startTimestampMs = prefs[Keys.ACTIVE_START_TS] ?: System.currentTimeMillis(),
+            endTimestampMs = endTs,
+            plannedDurationMin = prefs[Keys.ACTIVE_DURATION_MIN] ?: 25,
+            spaceId = prefs[Keys.ACTIVE_SPACE_ID],
+            previousDndFilter = prefs[Keys.PREVIOUS_DND_FILTER] ?: -1,
+            statusBarDisabledByApp = prefs[Keys.STATUS_BAR_DISABLED] ?: false,
+        )
+    }
+
+    suspend fun setLastMode(mode: FocusMode) {
+        dataStore.edit { it[Keys.LAST_MODE] = mode.name }
+    }
+
+    suspend fun setLastDurationMinutes(minutes: Int) {
+        dataStore.edit { it[Keys.LAST_DURATION_MIN] = minutes.coerceIn(1, 72 * 60) }
+    }
+
+    suspend fun setLastSpaceId(spaceId: Long?) {
+        dataStore.edit {
+            if (spaceId == null) it.remove(Keys.LAST_SPACE_ID) else it[Keys.LAST_SPACE_ID] = spaceId
+        }
+    }
+
+    suspend fun setSelectedQuoteText(text: String) {
+        dataStore.edit { it[Keys.SELECTED_QUOTE_TEXT] = text }
+    }
+
+    suspend fun setAmbientEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.AMBIENT_ENABLED] = enabled }
+    }
+
+    suspend fun setAmbientTrack(track: AmbientTrack) {
+        dataStore.edit { it[Keys.AMBIENT_TRACK_ID] = track.id }
+    }
+
+    suspend fun setAmbientVolume(volume: Float) {
+        dataStore.edit { it[Keys.AMBIENT_VOLUME] = volume.coerceIn(0f, 1f) }
+    }
+
+    suspend fun setNightAutoZenEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.NIGHT_AUTO_ZEN_ENABLED] = enabled }
+    }
+
+    suspend fun saveActiveSession(snapshot: ActiveSessionSnapshot) {
+        dataStore.edit {
+            it[Keys.ACTIVE_SESSION_ID] = snapshot.sessionId
+            it[Keys.ACTIVE_MODE] = snapshot.mode.name
+            it[Keys.ACTIVE_START_TS] = snapshot.startTimestampMs
+            it[Keys.ACTIVE_END_TS] = snapshot.endTimestampMs
+            it[Keys.ACTIVE_DURATION_MIN] = snapshot.plannedDurationMin
+            if (snapshot.spaceId != null) {
+                it[Keys.ACTIVE_SPACE_ID] = snapshot.spaceId
+            } else {
+                it.remove(Keys.ACTIVE_SPACE_ID)
+            }
+            it[Keys.PREVIOUS_DND_FILTER] = snapshot.previousDndFilter
+            it[Keys.STATUS_BAR_DISABLED] = snapshot.statusBarDisabledByApp
+        }
+    }
+
+    suspend fun getDndPolicyBackup(): DndPolicyBackup? {
+        val prefs = dataStore.data.first()
+        val filter = prefs[Keys.DND_BACKUP_FILTER] ?: return null
+        return DndPolicyBackup(
+            interruptionFilter = filter,
+            priorityCategories = prefs[Keys.DND_BACKUP_CATEGORIES] ?: 0,
+            priorityCallSenders = prefs[Keys.DND_BACKUP_CALL_SENDERS] ?: 0,
+            priorityMessageSenders = prefs[Keys.DND_BACKUP_MESSAGE_SENDERS] ?: 0,
+            suppressedVisualEffects = prefs[Keys.DND_BACKUP_SUPPRESSED_EFFECTS] ?: -1,
+            priorityConversationSenders = prefs[Keys.DND_BACKUP_CONVERSATION_SENDERS] ?: -1,
+        )
+    }
+
+    suspend fun saveDndPolicyBackup(backup: DndPolicyBackup) {
+        dataStore.edit {
+            it[Keys.DND_BACKUP_CATEGORIES] = backup.priorityCategories
+            it[Keys.DND_BACKUP_CALL_SENDERS] = backup.priorityCallSenders
+            it[Keys.DND_BACKUP_MESSAGE_SENDERS] = backup.priorityMessageSenders
+            it[Keys.DND_BACKUP_SUPPRESSED_EFFECTS] = backup.suppressedVisualEffects
+            it[Keys.DND_BACKUP_CONVERSATION_SENDERS] = backup.priorityConversationSenders
+            // 最后写入过滤级别：它存在即代表备份完整
+            it[Keys.DND_BACKUP_FILTER] = backup.interruptionFilter
+        }
+    }
+
+    suspend fun clearDndPolicyBackup() {
+        dataStore.edit {
+            it.remove(Keys.DND_BACKUP_FILTER)
+            it.remove(Keys.DND_BACKUP_CATEGORIES)
+            it.remove(Keys.DND_BACKUP_CALL_SENDERS)
+            it.remove(Keys.DND_BACKUP_MESSAGE_SENDERS)
+            it.remove(Keys.DND_BACKUP_SUPPRESSED_EFFECTS)
+            it.remove(Keys.DND_BACKUP_CONVERSATION_SENDERS)
+        }
+    }
+
+    suspend fun setStatusBarDisabledFlag(disabled: Boolean) {
+        dataStore.edit { it[Keys.STATUS_BAR_DISABLED] = disabled }
+    }
+
+    suspend fun clearActiveSession() {
+        dataStore.edit {
+            it.remove(Keys.ACTIVE_SESSION_ID)
+            it.remove(Keys.ACTIVE_MODE)
+            it.remove(Keys.ACTIVE_START_TS)
+            it.remove(Keys.ACTIVE_END_TS)
+            it.remove(Keys.ACTIVE_DURATION_MIN)
+            it.remove(Keys.ACTIVE_SPACE_ID)
+            it.remove(Keys.PREVIOUS_DND_FILTER)
+            it[Keys.STATUS_BAR_DISABLED] = false
+        }
+    }
+}

@@ -1,0 +1,113 @@
+package com.zenspace.focus.service
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import com.zenspace.focus.MainActivity
+import com.zenspace.focus.R
+import com.zenspace.focus.ZenFocusApp
+import com.zenspace.focus.domain.model.FocusMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/**
+ * 接收每日 00:25 提前提醒与 00:30 自动超禅触发广播。
+ */
+class NightAutoZenReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val app = context.applicationContext as? ZenFocusApp ?: return@launch
+                val prefs = app.repository.prefs.userPrefsFlow.first()
+                if (!prefs.nightAutoZenEnabled) {
+                    NightAutoZenScheduler.cancelAll(app)
+                    return@launch
+                }
+
+                when (action) {
+                    NightAutoZenScheduler.ACTION_NIGHT_REMINDER -> {
+                        postPreFocusReminderNotification(app)
+                        NightAutoZenScheduler.scheduleNextReminder(app)
+                    }
+                    NightAutoZenScheduler.ACTION_NIGHT_START -> {
+                        val targetEndMs = NightAutoZenScheduler.computeTargetEndTimestampMs()
+                        val currentSnapshot = app.repository.prefs.getActiveSessionOnce()
+                        val alreadyInLongerSuperZen = currentSnapshot != null &&
+                            !currentSnapshot.isExpired() &&
+                            currentSnapshot.mode == FocusMode.SUPER_ZEN &&
+                            currentSnapshot.endTimestampMs >= targetEndMs
+
+                        if (!alreadyInLongerSuperZen) {
+                            FocusForegroundService.startFocusUntil(
+                                context = app,
+                                mode = FocusMode.SUPER_ZEN,
+                                endTimestampMs = targetEndMs,
+                                spaceId = null,
+                            )
+                            val launchIntent = Intent(app, MainActivity::class.java).apply {
+                                addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                )
+                            }
+                            runCatching { app.startActivity(launchIntent) }
+                        }
+                        NightAutoZenScheduler.scheduleNextStart(app)
+                    }
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private fun postPreFocusReminderNotification(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channel = NotificationChannel(
+            REMINDER_CHANNEL_ID,
+            "夜间自动超禅提醒",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "在每日 00:30 自动超禅前 5 分钟发送提醒"
+            enableVibration(true)
+        }
+        nm.createNotificationChannel(channel)
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            REMINDER_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val notification = NotificationCompat.Builder(context, REMINDER_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_zen_notification)
+            .setContentTitle("5 分钟后将自动进入超禅模式")
+            .setContentText("00:30 将自动开启超禅并持续至 07:00，请提前收尾手头事务。")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+
+        nm.notify(REMINDER_NOTIFICATION_ID, notification)
+    }
+
+    companion object {
+        private const val REMINDER_CHANNEL_ID = "zen_night_reminder_channel"
+        private const val REMINDER_NOTIFICATION_ID = 2027
+    }
+}
