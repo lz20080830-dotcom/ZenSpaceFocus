@@ -204,7 +204,7 @@ fun PermissionGuideScreen(
 
             PermissionRowCard(
                 title = "7. 精确闹钟权限（夜间自动超禅必需）",
-                description = "确保每日 00:25 准时提醒、00:30 准时唤醒并自动开启超禅锁定至 07:00。",
+                description = "确保每日 00:25 提前提醒、00:30–06:00 夜间超禅及自定义定时专注准时触发。",
                 granted = permissionStatus.exactAlarmGranted,
                 actionLabel = if (permissionStatus.exactAlarmGranted) "已允许" else "去允许",
                 onClick = { PermissionHelper.openExactAlarmSettings(context) },

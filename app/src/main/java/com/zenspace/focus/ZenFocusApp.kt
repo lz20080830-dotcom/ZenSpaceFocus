@@ -4,6 +4,7 @@ import android.app.Application
 import com.zenspace.focus.data.local.ZenDatabase
 import com.zenspace.focus.data.prefs.UserPreferencesRepository
 import com.zenspace.focus.data.repository.FocusRepository
+import com.zenspace.focus.service.CustomScheduleManager
 import com.zenspace.focus.service.FocusRecoveryManager
 import com.zenspace.focus.service.NightAutoZenScheduler
 import com.zenspace.focus.shizuku.ShizukuController
@@ -42,6 +43,7 @@ class ZenFocusApp : Application() {
             if (repository.prefs.isNightAutoZenEnabledOnce()) {
                 NightAutoZenScheduler.scheduleAll(this@ZenFocusApp)
             }
+            CustomScheduleManager.rescheduleAll(this@ZenFocusApp, repository.getSchedulesOnce())
         }
     }
 }

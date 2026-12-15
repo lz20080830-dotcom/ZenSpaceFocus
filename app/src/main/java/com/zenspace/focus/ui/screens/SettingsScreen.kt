@@ -108,13 +108,13 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "夜间自动超禅（00:30 – 07:00）", style = MaterialTheme.typography.titleMedium)
+                    Text(text = "夜间自动超禅（00:30 – 06:00）", style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = if (nightSwitchLocked) {
-                            "00:25 – 07:00 锁定中，中途不可手动关闭或修改"
+                            "00:25 – 06:00 锁定中，中途不可手动关闭或修改"
                         } else {
-                            "每日 00:25 提前 5 分钟提醒，00:30 自动锁定至 07:00"
+                            "每日 00:25 提前 5 分钟提醒，00:30 自动锁定至 06:00"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (nightSwitchLocked) ZenAmber else ZenTextSecondary,

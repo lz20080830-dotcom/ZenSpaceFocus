@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import com.zenspace.focus.data.local.ZenDatabase
 import com.zenspace.focus.data.local.entity.FocusSessionEntity
 import com.zenspace.focus.data.local.entity.QuoteEntity
+import com.zenspace.focus.data.local.entity.ScheduledFocusEntity
 import com.zenspace.focus.data.local.entity.WhitelistSpaceAppEntity
 import com.zenspace.focus.data.local.entity.WhitelistSpaceEntity
 import com.zenspace.focus.data.prefs.ActiveSessionSnapshot
@@ -25,6 +26,7 @@ class FocusRepository(
     private val sessionDao = database.focusSessionDao()
     private val whitelistDao = database.whitelistDao()
     private val quoteDao = database.quoteDao()
+    private val scheduledFocusDao = database.scheduledFocusDao()
 
     suspend fun ensureSeedData() = withContext(Dispatchers.IO) {
         if (quoteDao.countQuotes() == 0) {
@@ -113,6 +115,38 @@ class FocusRepository(
     suspend fun deleteCustomQuote(id: Long) = withContext(Dispatchers.IO) {
         quoteDao.deleteCustomQuote(id)
     }
+
+    // ---- 自定义定时专注（轻禅 / 超禅） ----
+
+    fun observeSchedules(): Flow<List<ScheduledFocusEntity>> = scheduledFocusDao.observeAll()
+
+    suspend fun getSchedulesOnce(): List<ScheduledFocusEntity> = withContext(Dispatchers.IO) {
+        scheduledFocusDao.getAllOnce()
+    }
+
+    suspend fun getScheduleByIdOnce(id: Long): ScheduledFocusEntity? = withContext(Dispatchers.IO) {
+        scheduledFocusDao.getByIdOnce(id)
+    }
+
+    suspend fun saveSchedule(entity: ScheduledFocusEntity): ScheduledFocusEntity = withContext(Dispatchers.IO) {
+        if (entity.id <= 0L) {
+            val newId = scheduledFocusDao.insert(entity.copy(id = 0L, createdAtMs = System.currentTimeMillis()))
+            entity.copy(id = newId)
+        } else {
+            scheduledFocusDao.update(entity)
+            entity
+        }
+    }
+
+    suspend fun setScheduleEnabled(id: Long, enabled: Boolean) = withContext(Dispatchers.IO) {
+        scheduledFocusDao.setEnabled(id, enabled)
+    }
+
+    suspend fun deleteSchedule(id: Long) = withContext(Dispatchers.IO) {
+        scheduledFocusDao.deleteById(id)
+    }
+
+    // ---- 专注会话 ----
 
     suspend fun startNewSession(
         mode: FocusMode,

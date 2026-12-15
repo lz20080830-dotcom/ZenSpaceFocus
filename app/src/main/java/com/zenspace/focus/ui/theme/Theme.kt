@@ -26,7 +26,7 @@ val ZenBorderSoft = Color(0x17A3D6C5)           // --zen-border-soft: rgba(163, 
 val ZenJade = Color(0xFF73C9AD)                 // --zen-accent
 val ZenMintStrong = Color(0xFFC8FBE4)           // --zen-accent-strong
 val ZenOnAccent = Color(0xFF06231F)             // button text on luminous mint gradient
-val ZenAmber = Color(0xFFE8C98A)                // warm gold used on 07:00 step & warnings
+val ZenAmber = Color(0xFFE8C98A)                // warm gold used on 06:00 step & warnings
 val ZenDanger = Color(0xFFE08B8B)
 
 private val ZenDarkColorScheme = darkColorScheme(

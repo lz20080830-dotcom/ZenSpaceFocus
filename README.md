@@ -1,8 +1,3 @@
-# ZenSpaceFocus
-禅定空间专注 App（Kotlin + Jetpack Compose）
-
----
-
 # 禅静空间（v2.0.0）— 原生离线 Android 专注 App
 
 以参考前端 `禅静空间`（深青夜山视觉体系与雾间山谷背景 `zen_valley_dawn.webp`）为界面基底，用 **Kotlin + Jetpack Compose + Room + DataStore + AccessibilityService + Shizuku + DeviceAdmin** 重构并补齐全部系统权限与防逃逸链路。纯本地离线运行，**不申请 `INTERNET` 权限**，针对 **vivo（OriginOS / Android 16）** 做专项适配。
@@ -20,8 +15,4 @@
 - **防假阳性无障碍掉线告警**：`FocusAccessibilityService` 维护 `isServiceBound` 真实生命周期标记；当系统开关仍开但 vivo 后台已解绑回收时，准确标记为「疑似掉线」，并在专注期间每 5 秒巡检播放 `alert_accessibility_lost.ogg` 提示音。
 - **多策略 Shizuku 状态栏锁定**：`ZenShellUserService` 优先执行 `cmd statusbar disable-for-setup true`，失败时自动回退 `cmd statusbar send-disable-flag expand statusbar`，解锁与服务销毁时对称还原。
 - **夜间自动超禅（00:25 提醒 / 00:30–07:00 锁定）**：`00:25–07:00` 窗口内开关自动锁定且禁止手动覆盖正在运行的超禅会话。
-- **离线自然氛围声（CC0）**：内置 7 首无缝循环自然音与脑波（麦田、海浪、夏夜、雨声、森林、壁炉、10Hz Alpha 波）及 1 首掉线告警音，存于 `app/src/main/res/raw/`。
-
-## 版本
-
-- v2.0.4：勿扰模式放行媒体声音、闹钟和来电，并在专注结束后完整还原原来的勿扰规则；另修复 AIDL 编译问题。
+- **离线自然氛围声（真实录音，来源见 AUDIO_CREDITS.md）**：内置 11 首无缝循环自然音与脑波（麦田、海浪、夏夜、雨声、森林、壁炉、10Hz Alpha 波、山涧溪流、小雨、雷雨、棕噪音）及 1 首掉线告警音，存于 `app/src/main/res/raw/`。

@@ -4,11 +4,15 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.zenspace.focus.data.local.dao.FocusSessionDao
 import com.zenspace.focus.data.local.dao.QuoteDao
+import com.zenspace.focus.data.local.dao.ScheduledFocusDao
 import com.zenspace.focus.data.local.dao.WhitelistDao
 import com.zenspace.focus.data.local.entity.FocusSessionEntity
 import com.zenspace.focus.data.local.entity.QuoteEntity
+import com.zenspace.focus.data.local.entity.ScheduledFocusEntity
 import com.zenspace.focus.data.local.entity.WhitelistSpaceAppEntity
 import com.zenspace.focus.data.local.entity.WhitelistSpaceEntity
 
@@ -18,14 +22,16 @@ import com.zenspace.focus.data.local.entity.WhitelistSpaceEntity
         WhitelistSpaceEntity::class,
         WhitelistSpaceAppEntity::class,
         QuoteEntity::class,
+        ScheduledFocusEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class ZenDatabase : RoomDatabase() {
     abstract fun focusSessionDao(): FocusSessionDao
     abstract fun whitelistDao(): WhitelistDao
     abstract fun quoteDao(): QuoteDao
+    abstract fun scheduledFocusDao(): ScheduledFocusDao
 
     companion object {
         val BUILTIN_QUOTES: List<String> = listOf(
@@ -41,12 +47,37 @@ abstract class ZenDatabase : RoomDatabase() {
             "你正在成为更好的自己。",
         )
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `scheduled_focus` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `mode` TEXT NOT NULL,
+                        `startHour` INTEGER NOT NULL,
+                        `startMinute` INTEGER NOT NULL,
+                        `endHour` INTEGER NOT NULL,
+                        `endMinute` INTEGER NOT NULL,
+                        `daysMask` INTEGER NOT NULL,
+                        `spaceId` INTEGER,
+                        `remindBefore5Min` INTEGER NOT NULL,
+                        `enabled` INTEGER NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun create(context: Context): ZenDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 ZenDatabase::class.java,
                 "zen_focus.db",
-            ).build()
+            )
+                .addMigrations(MIGRATION_1_2)
+                .build()
         }
     }
 }

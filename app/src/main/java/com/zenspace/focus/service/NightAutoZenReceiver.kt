@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * 接收每日 00:25 提前提醒与 00:30 自动超禅触发广播。
+ * 接收每日固定 00:25 提前提醒（无声强弹窗 + 无声高优通知）与 00:30–06:00 自动超禅触发广播。
  */
 class NightAutoZenReceiver : BroadcastReceiver() {
 
@@ -35,10 +35,20 @@ class NightAutoZenReceiver : BroadcastReceiver() {
 
                 when (action) {
                     NightAutoZenScheduler.ACTION_NIGHT_REMINDER -> {
-                        postPreFocusReminderNotification(app)
+                        NightReminderOverlayManager.show(
+                            context = app,
+                            badgeText = "00:25 · 夜间自动超禅提醒",
+                            titleText = "5 分钟后将自动进入超禅",
+                            bodyText = "00:30 将自动开启超禅并锁定至 06:00，期间不可退出或修改。\n请提前保存进度、收尾手头事务。",
+                        )
+                        postSilentPreFocusReminderNotification(app)
                         NightAutoZenScheduler.scheduleNextReminder(app)
                     }
                     NightAutoZenScheduler.ACTION_NIGHT_START -> {
+                        NightReminderOverlayManager.dismiss()
+                        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                        nm?.cancel(REMINDER_NOTIFICATION_ID)
+
                         val targetEndMs = NightAutoZenScheduler.computeTargetEndTimestampMs()
                         val currentSnapshot = app.repository.prefs.getActiveSessionOnce()
                         val alreadyInLongerSuperZen = currentSnapshot != null &&
@@ -71,20 +81,23 @@ class NightAutoZenReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun postPreFocusReminderNotification(context: Context) {
+    private fun postSilentPreFocusReminderNotification(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val channel = NotificationChannel(
             REMINDER_CHANNEL_ID,
-            "夜间自动超禅提醒",
+            "夜间自动超禅提醒（无声强弹窗）",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "在每日 00:30 自动超禅前 5 分钟发送提醒"
-            enableVibration(true)
+            description = "在每日 00:30 自动超禅前 5 分钟弹出无声强提醒"
+            setSound(null, null)
+            enableVibration(false)
         }
         nm.createNotificationChannel(channel)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
         }
         val pi = PendingIntent.getActivity(
             context,
@@ -96,18 +109,20 @@ class NightAutoZenReceiver : BroadcastReceiver() {
         val notification = NotificationCompat.Builder(context, REMINDER_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_zen_notification)
             .setContentTitle("5 分钟后将自动进入超禅模式")
-            .setContentText("00:30 将自动开启超禅并持续至 07:00，请提前收尾手头事务。")
+            .setContentText("00:30 将自动开启超禅并持续至 06:00，请提前收尾手头事务。")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setSilent(true)
             .setAutoCancel(true)
             .setContentIntent(pi)
+            .setFullScreenIntent(pi, true)
             .build()
 
         nm.notify(REMINDER_NOTIFICATION_ID, notification)
     }
 
     companion object {
-        private const val REMINDER_CHANNEL_ID = "zen_night_reminder_channel"
+        private const val REMINDER_CHANNEL_ID = "zen_night_reminder_silent_v2"
         private const val REMINDER_NOTIFICATION_ID = 2027
     }
 }

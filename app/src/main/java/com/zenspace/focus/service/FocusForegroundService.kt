@@ -139,8 +139,8 @@ class FocusForegroundService : Service() {
     private suspend fun beginNewSessionUntil(mode: FocusMode, endTimestampMs: Long, spaceId: Long?) {
         val existing = app.repository.prefs.getActiveSessionOnce()
         if (existing != null && !existing.isExpired()) {
-            if (existing.mode == FocusMode.SUPER_ZEN && existing.endTimestampMs >= endTimestampMs) {
-                Log.w(TAG, "Refused to shorten an active Super Zen session")
+            if (existing.mode == FocusMode.SUPER_ZEN && (mode != FocusMode.SUPER_ZEN || existing.endTimestampMs >= endTimestampMs)) {
+                Log.w(TAG, "Refused to downgrade or shorten an active Super Zen session")
                 activateSessionRuntime(existing)
                 return
             }
@@ -182,6 +182,7 @@ class FocusForegroundService : Service() {
 
     private suspend fun activateSessionRuntime(snapshot: ActiveSessionSnapshot) {
         isCompleting.set(false)
+        NightReminderOverlayManager.dismiss()
         val allowedPackages = if (snapshot.mode == FocusMode.LIGHT_ZEN && snapshot.spaceId != null) {
             app.repository.getPackagesForSpaceOnce(snapshot.spaceId)
         } else {

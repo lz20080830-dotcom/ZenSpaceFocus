@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <!-- 每日 00:25 提醒与 00:30 自动超禅精确闹钟 -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -114,6 +115,11 @@
         <!-- 每日 00:25 提醒与 00:30 自动超禅广播接收器 -->
         <receiver
             android:name=".service.NightAutoZenReceiver"
+            android:exported="false" />
+
+        <!-- 自定义定时专注（轻禅 / 超禅）广播接收器 -->
+        <receiver
+            android:name=".service.CustomScheduleReceiver"
             android:exported="false" />
 
     </application>

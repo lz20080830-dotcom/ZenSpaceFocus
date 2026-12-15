@@ -44,6 +44,7 @@ fun ZenNavHost(viewModel: MainViewModel) {
     val spaceAppCounts by viewModel.spaceAppCounts.collectAsStateWithLifecycle()
     val quotes by viewModel.quotes.collectAsStateWithLifecycle()
     val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+    val schedules by viewModel.scheduledFocusList.collectAsStateWithLifecycle()
     val permissionStatus by viewModel.permissionStatus.collectAsStateWithLifecycle()
     val shizukuStatus by viewModel.shizukuStatus.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
@@ -85,6 +86,7 @@ fun ZenNavHost(viewModel: MainViewModel) {
                 prefs = prefs,
                 spaces = spaces,
                 spaceAppCounts = spaceAppCounts,
+                schedules = schedules,
                 permissionStatus = permissionStatus,
                 shizukuStatus = shizukuStatus,
                 onSelectMode = viewModel::selectMode,
@@ -101,6 +103,9 @@ fun ZenNavHost(viewModel: MainViewModel) {
                 onAmbientTrackChange = viewModel::setAmbientTrack,
                 onAmbientVolumeChange = viewModel::setAmbientVolume,
                 onNightAutoZenChange = viewModel::setNightAutoZenEnabled,
+                onSaveSchedule = viewModel::saveCustomSchedule,
+                onToggleSchedule = viewModel::toggleCustomSchedule,
+                onDeleteSchedule = viewModel::deleteCustomSchedule,
                 onStartFocus = viewModel::startFocusSession,
                 onOpenHistory = { navController.navigate(Routes.HISTORY) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },

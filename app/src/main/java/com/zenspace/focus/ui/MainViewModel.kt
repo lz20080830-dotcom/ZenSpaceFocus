@@ -6,12 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.zenspace.focus.ZenFocusApp
 import com.zenspace.focus.data.local.entity.FocusSessionEntity
 import com.zenspace.focus.data.local.entity.QuoteEntity
+import com.zenspace.focus.data.local.entity.ScheduledFocusEntity
 import com.zenspace.focus.data.local.entity.WhitelistSpaceEntity
 import com.zenspace.focus.data.prefs.UserPrefs
 import com.zenspace.focus.domain.model.AmbientTrack
 import com.zenspace.focus.domain.model.FocusMode
 import com.zenspace.focus.domain.model.InstalledAppInfo
 import com.zenspace.focus.service.ActiveFocusUiState
+import com.zenspace.focus.service.CustomScheduleManager
 import com.zenspace.focus.service.FocusAccessibilityService
 import com.zenspace.focus.service.FocusForegroundService
 import com.zenspace.focus.service.FocusRuntimeState
@@ -67,6 +69,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList(),
     )
 
+    val scheduledFocusList: StateFlow<List<ScheduledFocusEntity>> = repo.observeSchedules().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList(),
+    )
+
     private val _permissionStatus = MutableStateFlow(PermissionHelper.checkAll(application))
     val permissionStatus: StateFlow<PermissionStatus> = _permissionStatus.asStateFlow()
 
@@ -77,7 +85,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val appsLoading: StateFlow<Boolean> = _appsLoading.asStateFlow()
 
     init {
-        // 无障碍服务真实绑定态变化时即时刷新权限状态，无需等待页面重新 Resume
         viewModelScope.launch {
             FocusAccessibilityService.serviceBoundFlow.collect {
                 _permissionStatus.value = PermissionHelper.checkAll(app)
@@ -119,7 +126,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setNightAutoZenEnabled(enabled: Boolean) {
-        // 中途不可改变：在 00:25-07:00 锁定窗口或专注进行中，禁止手动关闭已开启的自动超禅
+        // 中途不可改变：在 00:25-06:00 锁定窗口或专注进行中，禁止手动关闭已开启的固定夜间超禅
         if (!enabled && (NightAutoZenScheduler.isInNightLockWindow() || activeFocusState.value.isActive)) {
             return
         }
@@ -130,6 +137,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 NightAutoZenScheduler.cancelAll(app)
             }
+        }
+    }
+
+    fun saveCustomSchedule(entity: ScheduledFocusEntity) {
+        viewModelScope.launch {
+            if (entity.id > 0L) {
+                val existing = repo.getScheduleByIdOnce(entity.id)
+                if (existing != null && CustomScheduleManager.isInSuperZenLockWindow(existing)) {
+                    return@launch
+                }
+            }
+            val saved = repo.saveSchedule(entity)
+            if (saved.enabled) {
+                CustomScheduleManager.scheduleRule(app, saved)
+            } else {
+                CustomScheduleManager.cancelRule(app, saved.id)
+            }
+        }
+    }
+
+    fun toggleCustomSchedule(rule: ScheduledFocusEntity, enabled: Boolean) {
+        if (!enabled && CustomScheduleManager.isInSuperZenLockWindow(rule)) {
+            return
+        }
+        viewModelScope.launch {
+            repo.setScheduleEnabled(rule.id, enabled)
+            val updated = rule.copy(enabled = enabled)
+            if (enabled) {
+                CustomScheduleManager.scheduleRule(app, updated)
+            } else {
+                CustomScheduleManager.cancelRule(app, rule.id)
+            }
+        }
+    }
+
+    fun deleteCustomSchedule(rule: ScheduledFocusEntity) {
+        if (CustomScheduleManager.isInSuperZenLockWindow(rule)) {
+            return
+        }
+        viewModelScope.launch {
+            CustomScheduleManager.cancelRule(app, rule.id)
+            repo.deleteSchedule(rule.id)
         }
     }
 
