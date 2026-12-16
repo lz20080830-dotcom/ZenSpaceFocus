@@ -2,6 +2,7 @@ package com.zenspace.focus.ui.screens
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,11 +43,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.zenspace.focus.domain.model.InstalledAppInfo
-import com.zenspace.focus.ui.theme.ZenBackground
-import com.zenspace.focus.ui.theme.ZenJade
-import com.zenspace.focus.ui.theme.ZenSurface
-import com.zenspace.focus.ui.theme.ZenTextPrimary
-import com.zenspace.focus.ui.theme.ZenTextSecondary
+import com.zenspace.focus.ui.theme.ZenTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,6 +56,8 @@ fun AppPickerScreen(
     onToggleApp: (String, Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
+    val colors = ZenTheme.colors
+    val colorScheme = MaterialTheme.colorScheme
     var searchQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
@@ -73,7 +72,7 @@ fun AppPickerScreen(
     }
 
     Scaffold(
-        containerColor = ZenBackground,
+        containerColor = colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("$spaceName · 选择应用") },
@@ -83,8 +82,9 @@ fun AppPickerScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ZenBackground,
-                    titleContentColor = ZenTextPrimary,
+                    containerColor = colorScheme.background,
+                    titleContentColor = colorScheme.onBackground,
+                    navigationIconContentColor = colorScheme.onBackground,
                 ),
             )
         },
@@ -113,7 +113,7 @@ fun AppPickerScreen(
 
             if (isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ZenJade)
+                    CircularProgressIndicator(color = colorScheme.primary)
                 }
             } else {
                 LazyColumn(
@@ -129,7 +129,8 @@ fun AppPickerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(ZenSurface)
+                                .background(colors.surface)
+                                .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(12.dp))
                                 .clickable { onToggleApp(appInfo.packageName, !checked) }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -147,7 +148,7 @@ fun AppPickerScreen(
                                     modifier = Modifier
                                         .size(38.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(ZenBackground),
+                                        .background(colorScheme.surfaceVariant),
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
@@ -155,12 +156,12 @@ fun AppPickerScreen(
                                 Text(
                                     text = appInfo.label,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = ZenTextPrimary,
+                                    color = colorScheme.onSurface,
                                 )
                                 Text(
                                     text = appInfo.packageName,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = ZenTextSecondary,
+                                    color = colorScheme.onSurfaceVariant,
                                 )
                             }
                             Checkbox(

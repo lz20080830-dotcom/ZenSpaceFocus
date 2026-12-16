@@ -4,13 +4,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,27 +33,30 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zenspace.focus.BuildConfig
+import com.zenspace.focus.domain.model.SoundLibrary
 import com.zenspace.focus.service.NightAutoZenScheduler
 import com.zenspace.focus.shizuku.ShizukuStatus
-import com.zenspace.focus.ui.theme.ZenAmber
-import com.zenspace.focus.ui.theme.ZenBackground
-import com.zenspace.focus.ui.theme.ZenBorder
-import com.zenspace.focus.ui.theme.ZenJade
-import com.zenspace.focus.ui.theme.ZenMintStrong
-import com.zenspace.focus.ui.theme.ZenSurface
-import com.zenspace.focus.ui.theme.ZenTextPrimary
-import com.zenspace.focus.ui.theme.ZenTextSecondary
+import com.zenspace.focus.ui.components.SpeedSliderStyle
+import com.zenspace.focus.ui.theme.ZenTheme
+import com.zenspace.focus.ui.theme.ZenThemeId
+import com.zenspace.focus.ui.theme.paletteForTheme
 import com.zenspace.focus.util.CapabilityHealth
 import com.zenspace.focus.util.PermissionStatus
 import kotlinx.coroutines.launch
@@ -58,21 +67,31 @@ fun SettingsScreen(
     permissionStatus: PermissionStatus,
     shizukuStatus: ShizukuStatus,
     nightAutoZenEnabled: Boolean,
+    currentTheme: ZenThemeId,
+    currentSpeedSliderStyle: SpeedSliderStyle,
     onNightAutoZenChange: (Boolean) -> Unit,
+    onSelectTheme: (ZenThemeId) -> Unit,
+    onSelectSpeedSliderStyle: (SpeedSliderStyle) -> Unit,
     onOpenPermissions: () -> Unit,
     onOpenSpaces: () -> Unit,
     onOpenQuotes: () -> Unit,
     onManualSafetyReset: ((Boolean) -> Unit) -> Unit,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val colors = ZenTheme.colors
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val nightSwitchLocked = nightAutoZenEnabled && NightAutoZenScheduler.isInNightLockWindow()
     val a11yReady = permissionStatus.accessibilityHealth == CapabilityHealth.READY
     val coreLockReady = a11yReady && shizukuStatus == ShizukuStatus.READY
 
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showSpeedStyleDialog by remember { mutableStateOf(false) }
+    var showAudioCreditsDialog by remember { mutableStateOf(false) }
+
     Scaffold(
-        containerColor = ZenBackground,
+        containerColor = colors.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -83,8 +102,9 @@ fun SettingsScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ZenBackground,
-                    titleContentColor = ZenTextPrimary,
+                    containerColor = colors.background,
+                    titleContentColor = colors.textPrimary,
+                    navigationIconContentColor = colors.textPrimary,
                 ),
             )
         },
@@ -101,8 +121,8 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(ZenSurface)
-                    .border(1.dp, ZenBorder, RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
                     .padding(horizontal = 16.dp, vertical = 13.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -117,7 +137,7 @@ fun SettingsScreen(
                             "每日 00:25 提前 5 分钟提醒，00:30 自动锁定至 06:00"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (nightSwitchLocked) ZenAmber else ZenTextSecondary,
+                        color = if (nightSwitchLocked) colors.amber else colors.textSecondary,
                     )
                 }
                 Switch(
@@ -127,7 +147,6 @@ fun SettingsScreen(
                 )
             }
 
-            // 将原网页版「设备权限：不可用」三项升级为可交互原生实时状态卡片
             NativeCapabilityStatusCard(
                 title = "Shizuku 与无障碍服务",
                 subtitle = "无障碍：${permissionStatus.accessibilityHealth.badge} · ${shizukuStatus.label}",
@@ -173,25 +192,366 @@ fun SettingsScreen(
                 },
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // 「关于」区域：低调收纳版本信息、外观主题切换（点开即改）与音频来源说明
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(ZenSurface)
-                    .border(1.dp, ZenBorder, RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
                     .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("关于 禅静空间（Android 原生版）", style = MaterialTheme.typography.titleMedium, color = ZenMintStrong)
-                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "关于 禅静空间",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.accentStrong,
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        fontSize = 11.5.sp,
+                        color = colors.textFaint,
+                    )
+                }
                 Text(
                     text = "纯本地离线运行，未申请任何网络权限。所有专注记录、白名单配置与文案均仅保存在本机。",
                     style = MaterialTheme.typography.bodySmall,
-                    color = ZenTextSecondary,
+                    color = colors.textSecondary,
                 )
+
+                // 低调入口 1：主题色切换（点开直接切换，带平滑过渡动画）
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceElevated)
+                        .border(1.dp, colors.borderSoft, RoundedCornerShape(12.dp))
+                        .clickable { showThemeDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "外观主题",
+                            fontSize = 13.sp,
+                            color = colors.textPrimary,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "${currentTheme.displayName} · ${currentTheme.sceneTitle}",
+                            fontSize = 12.sp,
+                            color = colors.textSecondary,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.textFaint,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                // 低调入口 2：倍速滑块动效样式切换（波浪追光 / 光学胶囊 / 精密刻度尺）
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceElevated)
+                        .border(1.dp, colors.borderSoft, RoundedCornerShape(12.dp))
+                        .clickable { showSpeedStyleDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "倍速滑块动效",
+                        fontSize = 13.sp,
+                        color = colors.textPrimary,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = currentSpeedSliderStyle.displayName.removeSuffix("（默认）"),
+                            fontSize = 12.sp,
+                            color = colors.textSecondary,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.textFaint,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                // 低调入口 3：音频来源与授权说明
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceElevated)
+                        .border(1.dp, colors.borderSoft, RoundedCornerShape(12.dp))
+                        .clickable { showAudioCreditsDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "音频来源与授权",
+                        fontSize = 13.sp,
+                        color = colors.textPrimary,
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.textFaint,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
+
+    if (showThemeDialog) {
+        ThemePickerDialog(
+            currentTheme = currentTheme,
+            onSelect = { picked ->
+                onSelectTheme(picked)
+            },
+            onDismiss = { showThemeDialog = false },
+        )
+    }
+
+    if (showSpeedStyleDialog) {
+        SpeedSliderStyleDialog(
+            currentStyle = currentSpeedSliderStyle,
+            onSelect = { picked ->
+                onSelectSpeedSliderStyle(picked)
+            },
+            onDismiss = { showSpeedStyleDialog = false },
+        )
+    }
+
+    if (showAudioCreditsDialog) {
+        val creditsText = remember(context) { SoundLibrary.loadCreditsText(context) }
+        AlertDialog(
+            onDismissRequest = { showAudioCreditsDialog = false },
+            containerColor = colors.surfaceSolid,
+            title = { Text("音频来源与授权", color = colors.textBright) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = creditsText,
+                        fontSize = 11.5.sp,
+                        lineHeight = 18.sp,
+                        color = colors.textSecondary,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAudioCreditsDialog = false }) {
+                    Text("关闭", color = colors.accentStrong)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ThemePickerDialog(
+    currentTheme: ZenThemeId,
+    onSelect: (ZenThemeId) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = ZenTheme.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceSolid,
+        title = {
+            Column {
+                Text("外观主题", color = colors.textBright)
+                Text(
+                    text = "切换配色与山谷背景，本地保存即时生效",
+                    fontSize = 12.sp,
+                    color = colors.textSecondary,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val isDark = ZenTheme.isDark
+                ZenThemeId.entries.forEach { theme ->
+                    val palette = paletteForTheme(theme, darkTheme = isDark)
+                    val selected = theme == currentTheme
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) palette.accent.copy(alpha = 0.16f) else colors.surfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) palette.accent else colors.borderSoft,
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                            .clickable { onSelect(theme) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.background)
+                                    .border(2.dp, palette.accent, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.accentStrong),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "${theme.displayName} · ${theme.sceneTitle}",
+                                    fontSize = 14.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) colors.textBright else colors.textPrimary,
+                                )
+                                Text(
+                                    text = theme.subtitle,
+                                    fontSize = 11.5.sp,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "当前主题",
+                                tint = palette.accentStrong,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("完成", color = colors.accentStrong)
+            }
+        },
+    )
+}
+
+@Composable
+private fun SpeedSliderStyleDialog(
+    currentStyle: SpeedSliderStyle,
+    onSelect: (SpeedSliderStyle) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = ZenTheme.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceSolid,
+        title = {
+            Column {
+                Text("倍速滑块动效", color = colors.textBright)
+                Text(
+                    text = "切换声景弹窗内的倍速跟手交互样式",
+                    fontSize = 12.sp,
+                    color = colors.textSecondary,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SpeedSliderStyle.entries.forEach { style ->
+                    val selected = style == currentStyle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) colors.accent.copy(alpha = 0.16f) else colors.surfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) colors.accent else colors.borderSoft,
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                            .clickable { onSelect(style) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = style.displayName,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) colors.textBright else colors.textPrimary,
+                            )
+                            Text(
+                                text = style.subtitle,
+                                fontSize = 11.5.sp,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        if (selected) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "当前样式",
+                                tint = colors.accentStrong,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("完成", color = colors.accentStrong)
+            }
+        },
+    )
 }
 
 @Composable
@@ -202,12 +562,17 @@ private fun NativeCapabilityStatusCard(
     badge: String,
     onClick: () -> Unit,
 ) {
+    val colors = ZenTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(ZenSurface)
-            .border(1.dp, if (ready) ZenJade.copy(alpha = 0.4f) else ZenAmber.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(
+                1.dp,
+                if (ready) colors.accent.copy(alpha = 0.4f) else colors.amber.copy(alpha = 0.42f),
+                RoundedCornerShape(16.dp),
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -222,10 +587,10 @@ private fun NativeCapabilityStatusCard(
             text = badge,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
-            color = if (ready) ZenMintStrong else ZenAmber,
+            color = if (ready) colors.accentStrong else colors.amber,
             modifier = Modifier
                 .clip(CircleShape)
-                .background(if (ready) ZenJade.copy(alpha = 0.16f) else ZenAmber.copy(alpha = 0.14f))
+                .background(if (ready) colors.accent.copy(alpha = 0.16f) else colors.amber.copy(alpha = 0.14f))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
@@ -237,12 +602,13 @@ private fun SettingsItemCard(
     subtitle: String,
     onClick: () -> Unit,
 ) {
+    val colors = ZenTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(ZenSurface)
-            .border(1.dp, ZenBorder, RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -256,7 +622,7 @@ private fun SettingsItemCard(
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = ZenTextSecondary,
+            tint = colors.textSecondary,
         )
     }
 }

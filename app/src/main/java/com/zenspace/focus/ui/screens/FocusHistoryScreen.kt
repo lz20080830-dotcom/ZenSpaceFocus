@@ -40,15 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.zenspace.focus.data.local.entity.FocusSessionEntity
 import com.zenspace.focus.domain.model.DurationDialMapper
 import com.zenspace.focus.domain.model.FocusMode
-import com.zenspace.focus.ui.theme.ZenAmber
-import com.zenspace.focus.ui.theme.ZenBackground
-import com.zenspace.focus.ui.theme.ZenBorder
-import com.zenspace.focus.ui.theme.ZenDanger
-import com.zenspace.focus.ui.theme.ZenJade
-import com.zenspace.focus.ui.theme.ZenMintStrong
-import com.zenspace.focus.ui.theme.ZenSurface
-import com.zenspace.focus.ui.theme.ZenTextPrimary
-import com.zenspace.focus.ui.theme.ZenTextSecondary
+import com.zenspace.focus.ui.theme.ZenTheme
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -63,6 +55,8 @@ fun FocusHistoryScreen(
     sessions: List<FocusSessionEntity>,
     onBack: () -> Unit,
 ) {
+    val colors = ZenTheme.colors
+    val colorScheme = MaterialTheme.colorScheme
     val zone = remember { ZoneId.systemDefault() }
     val dateTimeFormatter = remember { DateTimeFormatter.ofPattern("MM月dd日 HH:mm", Locale.CHINA) }
     val timeOnlyFormatter = remember { DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA) }
@@ -94,7 +88,7 @@ fun FocusHistoryScreen(
     }
 
     Scaffold(
-        containerColor = ZenBackground,
+        containerColor = colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("专注记录") },
@@ -104,8 +98,9 @@ fun FocusHistoryScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ZenBackground,
-                    titleContentColor = ZenTextPrimary,
+                    containerColor = colorScheme.background,
+                    titleContentColor = colorScheme.onBackground,
+                    navigationIconContentColor = colorScheme.onBackground,
                 ),
             )
         },
@@ -152,8 +147,8 @@ fun FocusHistoryScreen(
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(ZenSurface)
-                            .border(1.dp, ZenBorder, CircleShape)
+                            .background(colors.surface)
+                            .border(1.dp, colorScheme.outline, CircleShape)
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -162,10 +157,11 @@ fun FocusHistoryScreen(
                             Text(
                                 text = label,
                                 fontSize = 12.sp,
-                                color = if (selected) ZenMintStrong else ZenTextSecondary,
+                                color = if (selected) colorScheme.secondary else colorScheme.onSurfaceVariant,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (selected) ZenJade.copy(alpha = 0.2f) else Color.Transparent)
+                                    .background(if (selected) colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent)
                                     .clickable { filterMode = mode }
                                     .padding(horizontal = 12.dp, vertical = 5.dp),
                             )
@@ -182,7 +178,7 @@ fun FocusHistoryScreen(
                             .padding(vertical = 48.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("还没有专注记录", color = ZenTextPrimary)
+                        Text("还没有专注记录", color = colorScheme.onBackground)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text("一段专注结束后，会自动记录在这里。", style = MaterialTheme.typography.bodySmall)
                     }
@@ -190,7 +186,7 @@ fun FocusHistoryScreen(
             } else {
                 items(filtered, key = { it.id }) { session ->
                     val mode = FocusMode.fromNameOrDefault(session.mode)
-                    val modeColor = if (mode == FocusMode.SUPER_ZEN) ZenAmber else ZenJade
+                    val modeColor = if (mode == FocusMode.SUPER_ZEN) colorScheme.tertiary else colorScheme.primary
                     val startStr = Instant.ofEpochMilli(session.startTimeMs).atZone(zone).format(dateTimeFormatter)
                     val endStr = Instant.ofEpochMilli(session.actualEndTimeMs).atZone(zone).format(timeOnlyFormatter)
 
@@ -198,8 +194,8 @@ fun FocusHistoryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(ZenSurface)
-                            .border(1.dp, ZenBorder, RoundedCornerShape(14.dp))
+                            .background(colors.surface)
+                            .border(1.dp, colorScheme.outline, RoundedCornerShape(14.dp))
                             .padding(14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -228,7 +224,7 @@ fun FocusHistoryScreen(
 
                         Text(
                             text = if (session.isCompleted) "已完成" else "未完成",
-                            color = if (session.isCompleted) ZenMintStrong else ZenDanger,
+                            color = if (session.isCompleted) colorScheme.secondary else colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                         )
@@ -247,11 +243,13 @@ private fun SummaryStatCard(
     value: String,
     modifier: Modifier = Modifier,
 ) {
+    val colors = ZenTheme.colors
+    val colorScheme = MaterialTheme.colorScheme
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(ZenSurface)
-            .border(1.dp, ZenBorder, RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, colorScheme.outline, RoundedCornerShape(16.dp))
             .padding(14.dp),
     ) {
         Text(text = title, style = MaterialTheme.typography.bodySmall)
@@ -260,7 +258,7 @@ private fun SummaryStatCard(
             text = value,
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
-            color = ZenMintStrong,
+            color = colorScheme.secondary,
         )
     }
 }

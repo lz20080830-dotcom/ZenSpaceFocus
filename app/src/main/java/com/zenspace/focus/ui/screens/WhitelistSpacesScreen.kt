@@ -42,13 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.zenspace.focus.data.local.entity.WhitelistSpaceEntity
-import com.zenspace.focus.ui.theme.ZenBackground
-import com.zenspace.focus.ui.theme.ZenBorder
-import com.zenspace.focus.ui.theme.ZenDanger
-import com.zenspace.focus.ui.theme.ZenJade
-import com.zenspace.focus.ui.theme.ZenSurface
-import com.zenspace.focus.ui.theme.ZenTextPrimary
-import com.zenspace.focus.ui.theme.ZenTextSecondary
+import com.zenspace.focus.ui.theme.ZenTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,12 +57,14 @@ fun WhitelistSpacesScreen(
     onDeleteSpace: (Long) -> Unit,
     onBack: () -> Unit,
 ) {
+    val colors = ZenTheme.colors
+    val colorScheme = MaterialTheme.colorScheme
     var showCreateDialog by remember { mutableStateOf(false) }
     var renamingSpace by remember { mutableStateOf<WhitelistSpaceEntity?>(null) }
     var deletingSpace by remember { mutableStateOf<WhitelistSpaceEntity?>(null) }
 
     Scaffold(
-        containerColor = ZenBackground,
+        containerColor = colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("轻禅白名单空间") },
@@ -78,16 +74,17 @@ fun WhitelistSpacesScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ZenBackground,
-                    titleContentColor = ZenTextPrimary,
+                    containerColor = colorScheme.background,
+                    titleContentColor = colorScheme.onBackground,
+                    navigationIconContentColor = colorScheme.onBackground,
                 ),
             )
         },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showCreateDialog = true },
-                containerColor = ZenJade,
-                contentColor = ZenBackground,
+                containerColor = colorScheme.primary,
+                contentColor = colorScheme.onPrimary,
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "新建空间")
             }
@@ -115,10 +112,10 @@ fun WhitelistSpacesScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(ZenSurface)
+                        .background(colors.surface)
                         .border(
                             width = 1.dp,
-                            color = if (isSelected) ZenJade else ZenBorder,
+                            color = if (isSelected) colorScheme.primary else colorScheme.outline,
                             shape = RoundedCornerShape(14.dp),
                         )
                         .clickable { onSelectSpace(space.id) }
@@ -134,7 +131,7 @@ fun WhitelistSpacesScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
                                     contentDescription = "当前选中",
-                                    tint = ZenJade,
+                                    tint = colorScheme.primary,
                                     modifier = Modifier.padding(end = 8.dp),
                                 )
                             }
@@ -142,7 +139,7 @@ fun WhitelistSpacesScreen(
                                 Text(
                                     text = space.name,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = if (isSelected) ZenJade else ZenTextPrimary,
+                                    color = if (isSelected) colorScheme.secondary else colorScheme.onSurface,
                                 )
                                 Text(
                                     text = "已选 $count 个允许应用",
@@ -153,11 +150,11 @@ fun WhitelistSpacesScreen(
 
                         Row {
                             IconButton(onClick = { renamingSpace = space }) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "重命名", tint = ZenTextSecondary)
+                                Icon(Icons.Rounded.Edit, contentDescription = "重命名", tint = colorScheme.onSurfaceVariant)
                             }
                             if (spaces.size > 1) {
                                 IconButton(onClick = { deletingSpace = space }) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = ZenDanger)
+                                    Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = colorScheme.error)
                                 }
                             }
                         }
@@ -169,7 +166,7 @@ fun WhitelistSpacesScreen(
                         horizontalArrangement = Arrangement.End,
                     ) {
                         TextButton(onClick = { onEditApps(space.id, space.name) }) {
-                            Text("配置允许的应用", color = ZenJade)
+                            Text("配置允许的应用", color = colorScheme.primary)
                         }
                     }
                 }
@@ -183,7 +180,7 @@ fun WhitelistSpacesScreen(
         var name by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            containerColor = ZenSurface,
+            containerColor = colors.surfaceSolid,
             title = { Text("新建白名单空间") },
             text = {
                 OutlinedTextField(
@@ -202,12 +199,12 @@ fun WhitelistSpacesScreen(
                         }
                     },
                 ) {
-                    Text("创建", color = ZenJade)
+                    Text("创建", color = colorScheme.primary)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showCreateDialog = false }) {
-                    Text("取消", color = ZenTextSecondary)
+                    Text("取消", color = colorScheme.onSurfaceVariant)
                 }
             },
         )
@@ -217,7 +214,7 @@ fun WhitelistSpacesScreen(
         var name by remember(target.id) { mutableStateOf(target.name) }
         AlertDialog(
             onDismissRequest = { renamingSpace = null },
-            containerColor = ZenSurface,
+            containerColor = colors.surfaceSolid,
             title = { Text("重命名空间") },
             text = {
                 OutlinedTextField(
@@ -235,12 +232,12 @@ fun WhitelistSpacesScreen(
                         }
                     },
                 ) {
-                    Text("保存", color = ZenJade)
+                    Text("保存", color = colorScheme.primary)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { renamingSpace = null }) {
-                    Text("取消", color = ZenTextSecondary)
+                    Text("取消", color = colorScheme.onSurfaceVariant)
                 }
             },
         )
@@ -249,7 +246,7 @@ fun WhitelistSpacesScreen(
     deletingSpace?.let { target ->
         AlertDialog(
             onDismissRequest = { deletingSpace = null },
-            containerColor = ZenSurface,
+            containerColor = colors.surfaceSolid,
             title = { Text("删除「${target.name}」？") },
             text = { Text("删除后该空间的白名单配置将被清空。") },
             confirmButton = {
@@ -259,12 +256,12 @@ fun WhitelistSpacesScreen(
                         deletingSpace = null
                     },
                 ) {
-                    Text("删除", color = ZenDanger)
+                    Text("删除", color = colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deletingSpace = null }) {
-                    Text("取消", color = ZenTextSecondary)
+                    Text("取消", color = colorScheme.onSurfaceVariant)
                 }
             },
         )

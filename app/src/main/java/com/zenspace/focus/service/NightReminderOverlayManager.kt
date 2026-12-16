@@ -1,7 +1,7 @@
 package com.zenspace.focus.service
 
 import android.content.Context
-import android.graphics.Color
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -15,11 +15,15 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.compose.ui.graphics.toArgb
+import com.zenspace.focus.ui.theme.ZenThemeId
+import com.zenspace.focus.ui.theme.paletteForTheme
 
 /**
  * 定时自动专注提前 5 分钟强弹窗（纯视觉、无声）：
  * - 同时服务于固定夜间超禅（00:25 -> 00:30–06:00）与用户自定义的任意轻/超禅定时规则
- * - 利用已授予的悬浮窗权限（SYSTEM_ALERT_WINDOW），在任意前台应用上方直接弹出居中深青卡片
+ * - 利用已授予的悬浮窗权限（SYSTEM_ALERT_WINDOW），在任意前台应用上方直接弹出居中提示卡片
+ * - 自动跟随当前所选外观主题与系统深浅色模式
  * - 完全静音（不播放提示音、不震动、不抢占音频焦点）
  * - 点击「我知道了」或到达开始时间时自动关闭
  */
@@ -36,6 +40,7 @@ object NightReminderOverlayManager {
         badgeText: String = "00:25 · 夜间自动超禅提醒",
         titleText: String = "5 分钟后将自动进入超禅",
         bodyText: String = "00:30 将自动开启超禅并锁定至 06:00，期间不可退出或修改。\n请提前保存进度、收尾手头事务。",
+        themeId: ZenThemeId = ZenThemeId.CYAN_VALLEY,
     ): Boolean {
         val appContext = context.applicationContext
         if (!Settings.canDrawOverlays(appContext)) return false
@@ -48,16 +53,20 @@ object NightReminderOverlayManager {
             val density = appContext.resources.displayMetrics.density
             fun dp(value: Int): Int = (value * density).toInt()
 
+            val isDark = (appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            val palette = paletteForTheme(themeId, darkTheme = isDark)
+
             val scrim = FrameLayout(appContext).apply {
-                setBackgroundColor(Color.parseColor("#B3040E0F"))
+                setBackgroundColor(palette.background.copy(alpha = if (isDark) 0.72f else 0.56f).toArgb())
                 setPadding(dp(24), dp(24), dp(24), dp(24))
             }
 
             val cardBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(24).toFloat()
-                setColor(Color.parseColor("#F20E292A"))
-                setStroke(dp(1), Color.parseColor("#6673C9AD"))
+                setColor(palette.surfaceSolid.toArgb())
+                setStroke(dp(1), palette.accent.copy(alpha = 0.42f).toArgb())
             }
 
             val card = LinearLayout(appContext).apply {
@@ -70,13 +79,13 @@ object NightReminderOverlayManager {
             val badgeBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(999).toFloat()
-                setColor(Color.parseColor("#2473C9AD"))
-                setStroke(dp(1), Color.parseColor("#5573C9AD"))
+                setColor(palette.accent.copy(alpha = 0.14f).toArgb())
+                setStroke(dp(1), palette.accent.copy(alpha = 0.34f).toArgb())
             }
 
             val badge = TextView(appContext).apply {
                 text = badgeText
-                setTextColor(Color.parseColor("#C8FBE4"))
+                setTextColor(palette.accentStrong.toArgb())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = Typeface.DEFAULT_BOLD
                 background = badgeBg
@@ -85,7 +94,7 @@ object NightReminderOverlayManager {
 
             val title = TextView(appContext).apply {
                 text = titleText
-                setTextColor(Color.parseColor("#ECFFF6"))
+                setTextColor(palette.textBright.toArgb())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
@@ -94,7 +103,7 @@ object NightReminderOverlayManager {
 
             val body = TextView(appContext).apply {
                 text = bodyText
-                setTextColor(Color.parseColor("#A5C7BF"))
+                setTextColor(palette.textSecondary.toArgb())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 gravity = Gravity.CENTER
                 setLineSpacing(dp(4).toFloat(), 1f)
@@ -104,12 +113,12 @@ object NightReminderOverlayManager {
             val buttonBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(999).toFloat()
-                setColor(Color.parseColor("#73C9AD"))
+                setColor(palette.accent.toArgb())
             }
 
             val confirmBtn = TextView(appContext).apply {
                 text = "我知道了"
-                setTextColor(Color.parseColor("#06231F"))
+                setTextColor(palette.onAccent.toArgb())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER

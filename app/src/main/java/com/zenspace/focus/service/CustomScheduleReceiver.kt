@@ -12,8 +12,10 @@ import com.zenspace.focus.R
 import com.zenspace.focus.ZenFocusApp
 import com.zenspace.focus.data.local.entity.ScheduledFocusEntity
 import com.zenspace.focus.domain.model.FocusMode
+import com.zenspace.focus.ui.theme.ZenThemeId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -41,7 +43,8 @@ class CustomScheduleReceiver : BroadcastReceiver() {
 
                 when (action) {
                     CustomScheduleManager.ACTION_CUSTOM_REMINDER -> {
-                        showCustomSilentReminder(app, rule)
+                        val themeId = app.repository.prefs.userPrefsFlow.first().themeId
+                        showCustomSilentReminder(app, rule, themeId)
                         CustomScheduleManager.scheduleNextReminderAfterTrigger(app, rule)
                     }
                     CustomScheduleManager.ACTION_CUSTOM_START -> {
@@ -82,7 +85,7 @@ class CustomScheduleReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun showCustomSilentReminder(context: Context, rule: ScheduledFocusEntity) {
+    private fun showCustomSilentReminder(context: Context, rule: ScheduledFocusEntity, themeId: ZenThemeId) {
         val mode = rule.focusMode()
         val startStr = CustomScheduleManager.formatTime(rule.startHour, rule.startMinute)
         val endStr = CustomScheduleManager.formatTime(rule.endHour, rule.endMinute)
@@ -101,6 +104,7 @@ class CustomScheduleReceiver : BroadcastReceiver() {
             badgeText = badgeText,
             titleText = titleText,
             bodyText = bodyText,
+            themeId = themeId,
         )
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return

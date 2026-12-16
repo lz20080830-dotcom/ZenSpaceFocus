@@ -41,13 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.zenspace.focus.data.local.entity.QuoteEntity
-import com.zenspace.focus.ui.theme.ZenBackground
-import com.zenspace.focus.ui.theme.ZenBorder
-import com.zenspace.focus.ui.theme.ZenDanger
-import com.zenspace.focus.ui.theme.ZenJade
-import com.zenspace.focus.ui.theme.ZenSurface
-import com.zenspace.focus.ui.theme.ZenTextPrimary
-import com.zenspace.focus.ui.theme.ZenTextSecondary
+import com.zenspace.focus.ui.theme.ZenTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,10 +53,12 @@ fun QuoteLibraryScreen(
     onDeleteQuote: (Long) -> Unit,
     onBack: () -> Unit,
 ) {
+    val colors = ZenTheme.colors
+    val colorScheme = MaterialTheme.colorScheme
     var showAddDialog by remember { mutableStateOf(false) }
 
     Scaffold(
-        containerColor = ZenBackground,
+        containerColor = colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("专注文案库") },
@@ -72,16 +68,17 @@ fun QuoteLibraryScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ZenBackground,
-                    titleContentColor = ZenTextPrimary,
+                    containerColor = colorScheme.background,
+                    titleContentColor = colorScheme.onBackground,
+                    navigationIconContentColor = colorScheme.onBackground,
                 ),
             )
         },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showAddDialog = true },
-                containerColor = ZenJade,
-                contentColor = ZenBackground,
+                containerColor = colorScheme.primary,
+                contentColor = colorScheme.onPrimary,
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "添加文案")
             }
@@ -108,10 +105,10 @@ fun QuoteLibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(ZenSurface)
+                        .background(colors.surface)
                         .border(
                             width = 1.dp,
-                            color = if (isSelected) ZenJade else ZenBorder,
+                            color = if (isSelected) colorScheme.primary else colorScheme.outline,
                             shape = RoundedCornerShape(12.dp),
                         )
                         .clickable { onSelectQuote(quote.content) }
@@ -123,13 +120,13 @@ fun QuoteLibraryScreen(
                         Text(
                             text = quote.content,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (isSelected) ZenJade else ZenTextPrimary,
+                            color = if (isSelected) colorScheme.secondary else colorScheme.onSurface,
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = if (quote.isBuiltin) "内置" else "自定义",
                             style = MaterialTheme.typography.bodySmall,
-                            color = ZenTextSecondary,
+                            color = colorScheme.onSurfaceVariant,
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -137,7 +134,7 @@ fun QuoteLibraryScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = "已选中",
-                                tint = ZenJade,
+                                tint = colorScheme.primary,
                             )
                         }
                         if (!quote.isBuiltin) {
@@ -145,7 +142,7 @@ fun QuoteLibraryScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Delete,
                                     contentDescription = "删除文案",
-                                    tint = ZenDanger,
+                                    tint = colorScheme.error,
                                 )
                             }
                         }
@@ -161,7 +158,7 @@ fun QuoteLibraryScreen(
         var content by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
-            containerColor = ZenSurface,
+            containerColor = colors.surfaceSolid,
             title = { Text("新增专注文案") },
             text = {
                 OutlinedTextField(
@@ -180,12 +177,12 @@ fun QuoteLibraryScreen(
                         }
                     },
                 ) {
-                    Text("保存并选用", color = ZenJade)
+                    Text("保存并选用", color = colorScheme.primary)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddDialog = false }) {
-                    Text("取消", color = ZenTextSecondary)
+                    Text("取消", color = colorScheme.onSurfaceVariant)
                 }
             },
         )

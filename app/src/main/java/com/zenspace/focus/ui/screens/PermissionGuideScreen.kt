@@ -36,15 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.zenspace.focus.shizuku.ShizukuStatus
-import com.zenspace.focus.ui.theme.ZenAmber
-import com.zenspace.focus.ui.theme.ZenBackground
-import com.zenspace.focus.ui.theme.ZenBorder
-import com.zenspace.focus.ui.theme.ZenDanger
-import com.zenspace.focus.ui.theme.ZenJade
-import com.zenspace.focus.ui.theme.ZenMintStrong
-import com.zenspace.focus.ui.theme.ZenSurface
-import com.zenspace.focus.ui.theme.ZenTextPrimary
-import com.zenspace.focus.ui.theme.ZenTextSecondary
+import com.zenspace.focus.ui.theme.ZenTheme
 import com.zenspace.focus.util.CapabilityHealth
 import com.zenspace.focus.util.DeviceAdminHelper
 import com.zenspace.focus.util.PermissionHelper
@@ -60,6 +52,8 @@ fun PermissionGuideScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val colors = ZenTheme.colors
+    val colorScheme = MaterialTheme.colorScheme
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { onRefresh() },
@@ -68,7 +62,7 @@ fun PermissionGuideScreen(
     val tier = permissionStatus.protectionTier(shizukuStatus)
 
     Scaffold(
-        containerColor = ZenBackground,
+        containerColor = colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("权限引导与 vivo 适配") },
@@ -78,8 +72,9 @@ fun PermissionGuideScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = ZenBackground,
-                    titleContentColor = ZenTextPrimary,
+                    containerColor = colorScheme.background,
+                    titleContentColor = colorScheme.onBackground,
+                    navigationIconContentColor = colorScheme.onBackground,
                 ),
             )
         },
@@ -97,8 +92,8 @@ fun PermissionGuideScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(ZenSurface)
-                    .border(1.dp, ZenBorder, RoundedCornerShape(14.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colorScheme.outline, RoundedCornerShape(14.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -110,18 +105,18 @@ fun PermissionGuideScreen(
                     Text(
                         text = "当前守护等级：${tier.label}",
                         style = MaterialTheme.typography.titleMedium,
-                        color = ZenMintStrong,
+                        color = colorScheme.secondary,
                     )
                     Text(
                         text = "${permissionStatus.readyCount(shizukuStatus)} / ${permissionStatus.totalCount} 项就绪",
                         style = MaterialTheme.typography.bodySmall,
-                        color = ZenJade,
+                        color = colorScheme.primary,
                     )
                 }
                 Text(
                     text = tier.summary,
                     style = MaterialTheme.typography.bodySmall,
-                    color = ZenTextSecondary,
+                    color = colorScheme.onSurfaceVariant,
                 )
             }
 
@@ -223,15 +218,15 @@ fun PermissionGuideScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(ZenSurface)
-                    .border(1.dp, ZenBorder, RoundedCornerShape(14.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colorScheme.outline, RoundedCornerShape(14.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = "vivo（OriginOS / Android 16）手动保活清单",
                     style = MaterialTheme.typography.titleMedium,
-                    color = ZenAmber,
+                    color = colorScheme.tertiary,
                 )
                 Text(
                     text = "• 应用管理 -> 禅静空间 -> 权限 -> 开启「自启动」与「关联启动」\n" +
@@ -239,12 +234,12 @@ fun PermissionGuideScreen(
                         "• 在系统最近任务界面下拉/长按「禅静空间」卡片 -> 点击「锁定」\n" +
                         "• Android 15/16 侧载安装若提示「受限制的设置」，请先在「应用详情右上角」点击「允许受限制的设置」，再开启无障碍服务",
                     style = MaterialTheme.typography.bodySmall,
-                    color = ZenTextSecondary,
+                    color = colorScheme.onSurfaceVariant,
                 )
                 OutlinedButton(
                     onClick = { PermissionHelper.openVivoAutostartOrAppDetails(context) },
                 ) {
-                    Text("前往 vivo 后台/应用设置", color = ZenAmber)
+                    Text("前往 vivo 后台/应用设置", color = colorScheme.tertiary)
                 }
             }
 
@@ -262,21 +257,23 @@ private fun PermissionRowCard(
     actionLabel: String,
     onClick: () -> Unit,
 ) {
+    val colors = ZenTheme.colors
+    val colorScheme = MaterialTheme.colorScheme
     val borderColor = when {
-        warning -> ZenDanger.copy(alpha = 0.65f)
-        granted -> ZenJade.copy(alpha = 0.45f)
-        else -> ZenBorder
+        warning -> colorScheme.error.copy(alpha = 0.65f)
+        granted -> colorScheme.primary.copy(alpha = 0.45f)
+        else -> colorScheme.outline
     }
     val actionColor = when {
-        warning -> ZenDanger
-        granted -> ZenJade
-        else -> ZenAmber
+        warning -> colorScheme.error
+        granted -> colorScheme.primary
+        else -> colorScheme.tertiary
     }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(ZenSurface)
+            .background(colors.surface)
             .border(1.dp, borderColor, RoundedCornerShape(14.dp))
             .padding(14.dp),
     ) {
@@ -302,7 +299,7 @@ private fun PermissionRowCard(
         Text(
             text = description,
             style = MaterialTheme.typography.bodySmall,
-            color = ZenTextSecondary,
+            color = colorScheme.onSurfaceVariant,
         )
     }
 }

@@ -13,8 +13,8 @@ android {
         applicationId = "com.zenspace.focus"
         minSdk = 31
         targetSdk = 35
-        versionCode = 211
-        versionName = "2.1.1"
+        versionCode = 214
+        versionName = "2.1.4"
 
         vectorDrawables {
             useSupportLibrary = true

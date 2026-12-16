@@ -1,4 +1,4 @@
-# 音频来源与授权 / Audio Credits (v2.1.1)
+# 音频来源与授权 / Audio Credits (v2.1.2)
 
 `app/src/main/res/raw/` 中的氛围声说明如下。所有文件均经本项目用 ffmpeg 处理：裁切、交叉淡化成无缝循环、响度统一到约 -23 LUFS、编码为 Ogg Vorbis。
 
@@ -20,3 +20,23 @@
 v2.1.1 说明：海浪、雨声、夏夜、森林为替换旧音源（旧的用户提供 MP3 与 OpenGameArt 森林音已移除）；山涧溪流、小雨、雷雨、棕噪音为新增。上表 v2.1.1 新增/替换项的音源与选段均由 James（所有者）指定；音频文件由本项目重新处理：裁切为 57–150 s 的循环、末 3 s 等功率交叉淡入片头成无缝循环、响度约 -23 LUFS、Ogg Vorbis 96 kbps、44.1 kHz 立体声。
 
 已核实的 CC0 项目无需署名，此处仍列出以示感谢。
+
+---
+
+# 冥想音乐来源 / Music Credits（供 v2.1.2 使用）
+
+文件位于 app/src/main/res/raw/，文件名均以 music_ 开头。
+所有曲目均经处理：截取片段、首尾 4 秒等功率交叉淡化成无缝循环、响度统一到约 -23 LUFS、编码为 Ogg Vorbis 96 kbps / 44.1 kHz 立体声。
+授权：按使用者要求未逐一核实，下表「授权」栏记为「未核实」；如需公开分发请先自行确认授权。
+
+| 中文名 | 文件 | 时长 | 原曲名 | 作者 | 来源页面 | 授权 |
+|---|---|---|---|---|---|---|
+| 暖流 | music_warm_drone.ogg | 144.0 s | Background Drones Vol 1 — rebel_base | Tsorthan Grove | https://opengameart.org/content/background-drones-vol-1 | 未核实 |
+| 沉思 | music_contemplation.ogg | 114.0 s | Contemplation | Joth | https://opengameart.org/content/contemplation-0 | 未核实 |
+| 荧光 | music_biolumina.ogg | 180.0 s | Biolumina | Tsorthan Grove | https://opengameart.org/content/biolumina | 未核实 |
+| 薄光 | music_pale_window.ogg | 142.0 s | Background Drones Vol 1 — light_through_a_pale_window | Tsorthan Grove | https://opengameart.org/content/background-drones-vol-1 | 未核实 |
+| 星殿 | music_galactic_temple.ogg | 165.0 s | Galactic Temple | yd | https://opengameart.org/content/galactic-temple | 未核实 |
+| 深空 | music_out_there.ogg | 180.0 s | Space Music: Out There | yd | https://opengameart.org/content/space-music-out-there | 未核实 |
+
+说明：「沉思」原曲只有约 120 秒，循环长度 114 秒，略短于 2 分钟。
+解压：在项目根目录解压本包，文件会放到 app/src/main/res/raw/。

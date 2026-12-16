@@ -1,83 +1,167 @@
 package com.zenspace.focus.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/**
- * 禅静空间 — 深青夜山配色体系（严格还原参考前端 `src/styles/zen.css`）
- */
-val ZenBackground = Color(0xFF071718)           // --zen-bg
-val ZenSurface = Color(0xB80E292A)              // --zen-panel: rgba(14, 41, 42, 0.72)
-val ZenSurfaceSolid = Color(0xEB113232)         // --zen-panel-strong: rgba(17, 50, 50, 0.92)
-val ZenSurfaceElevated = Color(0x8C071718)      // rgba(7, 23, 24, 0.55)
-val ZenTextPrimary = Color(0xFFDCEFE7)          // --zen-text
-val ZenTextBright = Color(0xFFECFFF6)           // dial time highlight
-val ZenTextSecondary = Color(0xFF8FB3AB)        // --zen-dim
-val ZenTextFaint = Color(0xFF5F837D)            // --zen-faint
-val ZenBorder = Color(0x24A3D6C5)               // --zen-border: rgba(163, 214, 197, 0.14)
-val ZenBorderSoft = Color(0x17A3D6C5)           // --zen-border-soft: rgba(163, 214, 197, 0.09)
+val LocalZenColors = staticCompositionLocalOf { paletteForTheme(ZenThemeId.CYAN_VALLEY, darkTheme = true) }
+val LocalZenThemeId = staticCompositionLocalOf { ZenThemeId.CYAN_VALLEY }
+val LocalZenIsDark = staticCompositionLocalOf { true }
 
-val ZenJade = Color(0xFF73C9AD)                 // --zen-accent
-val ZenMintStrong = Color(0xFFC8FBE4)           // --zen-accent-strong
-val ZenOnAccent = Color(0xFF06231F)             // button text on luminous mint gradient
-val ZenAmber = Color(0xFFE8C98A)                // warm gold used on 06:00 step & warnings
-val ZenDanger = Color(0xFFE08B8B)
+object ZenTheme {
+    val colors: ZenColorPalette
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalZenColors.current
 
-private val ZenDarkColorScheme = darkColorScheme(
-    primary = ZenJade,
-    onPrimary = ZenOnAccent,
-    secondary = ZenMintStrong,
-    onSecondary = ZenOnAccent,
-    tertiary = ZenAmber,
-    background = ZenBackground,
-    onBackground = ZenTextPrimary,
-    surface = Color(0xFF0E292A),
-    onSurface = ZenTextPrimary,
-    surfaceVariant = Color(0xFF113232),
-    onSurfaceVariant = ZenTextSecondary,
-    outline = ZenBorder,
-    error = ZenDanger,
-)
+    val themeId: ZenThemeId
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalZenThemeId.current
 
-private val ZenTypography = Typography(
+    val isDark: Boolean
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalZenIsDark.current
+}
+
+private fun zenTypography(palette: ZenColorPalette) = Typography(
     displayLarge = TextStyle(
         fontSize = 52.sp,
         fontWeight = FontWeight.ExtraLight,
         letterSpacing = 1.sp,
-        color = ZenTextBright,
+        color = palette.textBright,
     ),
     headlineMedium = TextStyle(
         fontSize = 24.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.4.sp,
-        color = ZenTextPrimary,
+        color = palette.textPrimary,
     ),
     titleMedium = TextStyle(
         fontSize = 15.sp,
         fontWeight = FontWeight.Medium,
-        color = ZenTextPrimary,
+        color = palette.textPrimary,
     ),
     bodyMedium = TextStyle(
         fontSize = 13.5.sp,
-        color = ZenTextPrimary,
+        color = palette.textPrimary,
     ),
     bodySmall = TextStyle(
         fontSize = 12.sp,
-        color = ZenTextSecondary,
+        color = palette.textSecondary,
     ),
 )
 
 @Composable
-fun ZenSpaceTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = ZenDarkColorScheme,
-        typography = ZenTypography,
-        content = content,
+fun ZenSpaceTheme(
+    themeId: ZenThemeId = ZenThemeId.CYAN_VALLEY,
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit,
+) {
+    val target = paletteForTheme(themeId, darkTheme = darkTheme)
+    val animSpec = tween<Color>(durationMillis = 420)
+
+    val bg by animateColorAsState(target.background, animSpec, label = "theme_bg")
+    val surface by animateColorAsState(target.surface, animSpec, label = "theme_surface")
+    val surfaceSolid by animateColorAsState(target.surfaceSolid, animSpec, label = "theme_surface_solid")
+    val surfaceElevated by animateColorAsState(target.surfaceElevated, animSpec, label = "theme_surface_elevated")
+    val surfaceOpaque by animateColorAsState(target.surfaceOpaque, animSpec, label = "theme_surface_opaque")
+    val surfaceVariantOpaque by animateColorAsState(target.surfaceVariantOpaque, animSpec, label = "theme_surface_variant")
+    val textPrimary by animateColorAsState(target.textPrimary, animSpec, label = "theme_text_primary")
+    val textBright by animateColorAsState(target.textBright, animSpec, label = "theme_text_bright")
+    val textSecondary by animateColorAsState(target.textSecondary, animSpec, label = "theme_text_secondary")
+    val textFaint by animateColorAsState(target.textFaint, animSpec, label = "theme_text_faint")
+    val border by animateColorAsState(target.border, animSpec, label = "theme_border")
+    val borderSoft by animateColorAsState(target.borderSoft, animSpec, label = "theme_border_soft")
+    val accent by animateColorAsState(target.accent, animSpec, label = "theme_accent")
+    val accentStrong by animateColorAsState(target.accentStrong, animSpec, label = "theme_accent_strong")
+    val onAccent by animateColorAsState(target.onAccent, animSpec, label = "theme_on_accent")
+    val amber by animateColorAsState(target.amber, animSpec, label = "theme_amber")
+    val danger by animateColorAsState(target.danger, animSpec, label = "theme_danger")
+
+    val animatedPalette = ZenColorPalette(
+        background = bg,
+        surface = surface,
+        surfaceSolid = surfaceSolid,
+        surfaceElevated = surfaceElevated,
+        surfaceOpaque = surfaceOpaque,
+        surfaceVariantOpaque = surfaceVariantOpaque,
+        textPrimary = textPrimary,
+        textBright = textBright,
+        textSecondary = textSecondary,
+        textFaint = textFaint,
+        border = border,
+        borderSoft = borderSoft,
+        accent = accent,
+        accentStrong = accentStrong,
+        onAccent = onAccent,
+        amber = amber,
+        danger = danger,
     )
+
+    val colorScheme = if (darkTheme) {
+        darkColorScheme(
+            primary = animatedPalette.accent,
+            onPrimary = animatedPalette.onAccent,
+            secondary = animatedPalette.accentStrong,
+            onSecondary = animatedPalette.onAccent,
+            tertiary = animatedPalette.amber,
+            onTertiary = animatedPalette.onAccent,
+            background = animatedPalette.background,
+            onBackground = animatedPalette.textPrimary,
+            surface = animatedPalette.surfaceOpaque,
+            onSurface = animatedPalette.textPrimary,
+            surfaceVariant = animatedPalette.surfaceVariantOpaque,
+            onSurfaceVariant = animatedPalette.textSecondary,
+            outline = animatedPalette.border,
+            outlineVariant = animatedPalette.borderSoft,
+            error = animatedPalette.danger,
+            onError = animatedPalette.onAccent,
+        )
+    } else {
+        lightColorScheme(
+            primary = animatedPalette.accent,
+            onPrimary = animatedPalette.onAccent,
+            secondary = animatedPalette.accentStrong,
+            onSecondary = animatedPalette.onAccent,
+            tertiary = animatedPalette.amber,
+            onTertiary = animatedPalette.onAccent,
+            background = animatedPalette.background,
+            onBackground = animatedPalette.textPrimary,
+            surface = animatedPalette.surfaceOpaque,
+            onSurface = animatedPalette.textPrimary,
+            surfaceVariant = animatedPalette.surfaceVariantOpaque,
+            onSurfaceVariant = animatedPalette.textSecondary,
+            outline = animatedPalette.border,
+            outlineVariant = animatedPalette.borderSoft,
+            error = animatedPalette.danger,
+            onError = animatedPalette.onAccent,
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalZenColors provides animatedPalette,
+        LocalZenThemeId provides themeId,
+        LocalZenIsDark provides darkTheme,
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = zenTypography(animatedPalette),
+            content = content,
+        )
+    }
 }

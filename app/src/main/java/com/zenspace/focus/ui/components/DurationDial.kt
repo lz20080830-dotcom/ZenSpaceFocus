@@ -1,5 +1,8 @@
 package com.zenspace.focus.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,16 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenspace.focus.domain.model.DurationDialMapper
-import com.zenspace.focus.ui.theme.ZenBorder
-import com.zenspace.focus.ui.theme.ZenDanger
-import com.zenspace.focus.ui.theme.ZenJade
-import com.zenspace.focus.ui.theme.ZenMintStrong
-import com.zenspace.focus.ui.theme.ZenOnAccent
-import com.zenspace.focus.ui.theme.ZenSurfaceSolid
-import com.zenspace.focus.ui.theme.ZenTextBright
-import com.zenspace.focus.ui.theme.ZenTextFaint
-import com.zenspace.focus.ui.theme.ZenTextPrimary
-import com.zenspace.focus.ui.theme.ZenTextSecondary
+import com.zenspace.focus.ui.theme.ZenTheme
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -71,9 +65,8 @@ import kotlin.math.sin
 
 /**
  * 禅静空间圆形滑动时间盘：
- * - 绝对水平居中，去除左右不对称按钮
- * - 120 刻度与青玉渐层圆环，支持拖动调节（1 分钟 – 72 小时）
- * - 点击圆盘中央时长可直接弹出数字输入框精确设定小时与分钟
+ * - 绝对水平居中，120 根细密刻度与主题色渐层圆环，进度弧与指示球带平滑补间动画
+ * - 支持拖动调节（1 分钟 – 72 小时）与点击中央时长精确输入
  */
 @Composable
 fun DurationDial(
@@ -82,6 +75,7 @@ fun DurationDial(
     onDurationChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = ZenTheme.colors
     val haptics = LocalHapticFeedback.current
     val currentTick = DurationDialMapper.minutesToTick(durationMinutes)
     val latestTick by rememberUpdatedState(currentTick)
@@ -89,7 +83,12 @@ fun DurationDial(
     var dragAccumulator by remember { mutableFloatStateOf(0f) }
     var showInputDialog by remember { mutableStateOf(false) }
 
-    val progress = currentTick.toFloat() / DurationDialMapper.MAX_TICK.toFloat()
+    val targetProgress = currentTick.toFloat() / DurationDialMapper.MAX_TICK.toFloat()
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "dial_progress",
+    )
 
     Box(
         modifier = modifier.fillMaxWidth(),
@@ -137,10 +136,13 @@ fun DurationDial(
                 val arcTopLeft = Offset(center.x - arcRadius, center.y - arcRadius)
                 val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
 
-                // 内部深青径向盘面
+                // 内部深色径向盘面（跟随主题）
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0xD10A2223), Color(0x85091F20)),
+                        colors = listOf(
+                            colors.surfaceOpaque.copy(alpha = 0.82f),
+                            colors.background.copy(alpha = 0.56f),
+                        ),
                         center = center,
                         radius = arcRadius,
                     ),
@@ -148,7 +150,7 @@ fun DurationDial(
                     center = center,
                 )
                 drawCircle(
-                    color = Color(0x18C4EDDF),
+                    color = colors.accentStrong.copy(alpha = 0.12f),
                     radius = arcRadius - 10.dp.toPx(),
                     center = center,
                     style = Stroke(width = 1.dp.toPx()),
@@ -169,12 +171,12 @@ fun DurationDial(
                         x = center.x + (outerTickRadius * cos(angleRad)).toFloat(),
                         y = center.y + (outerTickRadius * sin(angleRad)).toFloat(),
                     )
-                    val isActive = (i.toFloat() / totalTicks) <= progress
+                    val isActive = (i.toFloat() / totalTicks) <= animatedProgress
                     drawLine(
                         color = if (isActive) {
-                            Color(0xFFB3E9D3).copy(alpha = if (isMajor) 0.9f else 0.58f)
+                            colors.accentStrong.copy(alpha = if (isMajor) 0.9f else 0.56f)
                         } else {
-                            Color(0xFFA6CECA).copy(alpha = if (isMajor) 0.50f else 0.24f)
+                            colors.textSecondary.copy(alpha = if (isMajor) 0.46f else 0.22f)
                         },
                         start = start,
                         end = end,
@@ -185,7 +187,7 @@ fun DurationDial(
 
                 // 轨道底环
                 drawArc(
-                    color = Color(0x2EA2CFBF),
+                    color = colors.border,
                     startAngle = -90f,
                     sweepAngle = 360f,
                     useCenter = false,
@@ -194,10 +196,10 @@ fun DurationDial(
                     style = Stroke(width = 1.4.dp.toPx()),
                 )
 
-                // 荧光青玉进度弧
-                val sweep = (progress * 356f).coerceAtLeast(3f)
+                // 主题渐层进度弧
+                val sweep = (animatedProgress * 356f).coerceAtLeast(3f)
                 drawArc(
-                    brush = Brush.linearGradient(colors = listOf(ZenMintStrong, accentColor, ZenJade)),
+                    brush = Brush.linearGradient(colors = listOf(colors.accentStrong, accentColor, colors.accent)),
                     startAngle = -89f,
                     sweepAngle = sweep,
                     useCenter = false,
@@ -213,12 +215,12 @@ fun DurationDial(
                     y = center.y + (arcRadius * sin(knobAngleRad)).toFloat(),
                 )
                 drawCircle(
-                    color = ZenMintStrong.copy(alpha = 0.24f),
+                    color = colors.accentStrong.copy(alpha = 0.24f),
                     radius = 13.dp.toPx(),
                     center = knobCenter,
                 )
                 drawCircle(
-                    color = Color(0xFFC3F5DF),
+                    color = colors.accentStrong,
                     radius = 7.dp.toPx(),
                     center = knobCenter,
                 )
@@ -240,13 +242,13 @@ fun DurationDial(
                         text = "专注时长",
                         fontSize = 11.sp,
                         letterSpacing = 3.sp,
-                        color = ZenTextFaint,
+                        color = colors.textFaint,
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = "输入时长",
-                        tint = ZenJade.copy(alpha = 0.8f),
+                        tint = colors.accent.copy(alpha = 0.85f),
                         modifier = Modifier.size(11.dp),
                     )
                 }
@@ -255,23 +257,23 @@ fun DurationDial(
                     text = DurationDialMapper.formatDuration(durationMinutes),
                     fontSize = if (durationMinutes >= 60) 26.sp else 36.sp,
                     fontWeight = FontWeight.ExtraLight,
-                    color = ZenTextBright,
+                    color = colors.textBright,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = DurationDialMapper.formatEstimatedEndTime(durationMinutes),
                     fontSize = 11.5.sp,
-                    color = ZenTextSecondary,
+                    color = colors.textSecondary,
                 )
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = "轻点输入",
                     fontSize = 10.sp,
-                    color = ZenJade.copy(alpha = 0.85f),
+                    color = colors.accent.copy(alpha = 0.9f),
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(ZenJade.copy(alpha = 0.10f))
-                        .border(1.dp, ZenBorder, CircleShape)
+                        .background(colors.accent.copy(alpha = 0.12f))
+                        .border(1.dp, colors.border, CircleShape)
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
@@ -297,6 +299,7 @@ private fun DurationInputDialog(
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit,
 ) {
+    val colors = ZenTheme.colors
     var hoursText by remember(initialMinutes) {
         mutableStateOf((initialMinutes / 60).toString())
     }
@@ -322,11 +325,11 @@ private fun DurationInputDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = ZenSurfaceSolid,
+        containerColor = colors.surfaceSolid,
         title = {
             Text(
                 text = "自定义专注时长",
-                color = ZenTextBright,
+                color = colors.textBright,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -336,7 +339,7 @@ private fun DurationInputDialog(
                 Text(
                     text = "支持 1 分钟至 72 小时任意时长",
                     style = MaterialTheme.typography.bodySmall,
-                    color = ZenTextSecondary,
+                    color = colors.textSecondary,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -373,13 +376,13 @@ private fun DurationInputDialog(
                     Text(
                         text = errorMessage,
                         style = MaterialTheme.typography.bodySmall,
-                        color = ZenDanger,
+                        color = colors.danger,
                     )
                 } else {
                     Text(
                         text = "共 ${DurationDialMapper.formatDuration(totalMinutes)} · ${DurationDialMapper.formatEstimatedEndTime(totalMinutes)}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = ZenMintStrong,
+                        color = colors.accentStrong,
                     )
                 }
             }
@@ -389,8 +392,8 @@ private fun DurationInputDialog(
                 onClick = { if (isValid) onConfirm(totalMinutes) },
                 enabled = isValid,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ZenJade,
-                    contentColor = ZenOnAccent,
+                    containerColor = colors.accent,
+                    contentColor = colors.onAccent,
                 ),
             ) {
                 Text("确定")
@@ -398,7 +401,7 @@ private fun DurationInputDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消", color = ZenTextPrimary)
+                Text("取消", color = colors.textPrimary)
             }
         },
     )

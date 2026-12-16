@@ -1,6 +1,12 @@
 package com.zenspace.focus.ui
 
 import android.net.Uri
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -62,138 +68,169 @@ fun ZenNavHost(viewModel: MainViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // 专注进行中直接锁定展示专注界面
-    if (activeFocusState.isActive) {
-        FocusActiveScreen(
-            activeState = activeFocusState,
-            prefs = prefs,
-            onExitLightZen = { viewModel.stopLightZen() },
-            onAmbientEnabledChange = { viewModel.setAmbientEnabled(it) },
-            onAmbientTrackChange = { viewModel.setAmbientTrack(it) },
-            onAmbientVolumeChange = { viewModel.setAmbientVolume(it) },
-        )
-        return
-    }
-
-    val navController = rememberNavController()
-
-    NavHost(
-        navController = navController,
-        startDestination = Routes.HOME,
-    ) {
-        composable(Routes.HOME) {
-            HomeScreen(
+    // 专注状态与主页之间平滑淡入淡出过渡
+    Crossfade(
+        targetState = activeFocusState.isActive,
+        animationSpec = tween(durationMillis = 320),
+        label = "active_focus_crossfade",
+    ) { isFocusActive ->
+        if (isFocusActive) {
+            val activeSpaceName = spaces.firstOrNull { it.id == activeFocusState.spaceId }?.name
+            FocusActiveScreen(
+                activeState = activeFocusState,
                 prefs = prefs,
-                spaces = spaces,
-                spaceAppCounts = spaceAppCounts,
-                schedules = schedules,
-                permissionStatus = permissionStatus,
-                shizukuStatus = shizukuStatus,
-                onSelectMode = viewModel::selectMode,
-                onDurationChange = viewModel::selectDurationMinutes,
-                onSelectSpace = viewModel::selectSpace,
-                onEditQuoteQuick = { text, saveToLibrary ->
-                    if (saveToLibrary) {
-                        viewModel.addCustomQuote(text, selectImmediately = true)
-                    } else {
-                        viewModel.selectQuoteText(text)
-                    }
+                activeSpaceName = activeSpaceName,
+                onExitLightZen = { viewModel.stopLightZen() },
+                onAmbientEnabledChange = { viewModel.setAmbientEnabled(it) },
+                onAmbientTrackChange = { viewModel.setAmbientTrack(it) },
+                onAmbientVolumeChange = { viewModel.setAmbientVolume(it) },
+                onAmbientSpeedChange = { viewModel.setCurrentTrackSpeed(it) },
+            )
+        } else {
+            val navController = rememberNavController()
+
+            NavHost(
+                navController = navController,
+                startDestination = Routes.HOME,
+                enterTransition = {
+                    fadeIn(animationSpec = tween(240)) + slideInHorizontally(
+                        animationSpec = tween(240),
+                        initialOffsetX = { it / 14 },
+                    )
                 },
-                onAmbientEnabledChange = viewModel::setAmbientEnabled,
-                onAmbientTrackChange = viewModel::setAmbientTrack,
-                onAmbientVolumeChange = viewModel::setAmbientVolume,
-                onNightAutoZenChange = viewModel::setNightAutoZenEnabled,
-                onSaveSchedule = viewModel::saveCustomSchedule,
-                onToggleSchedule = viewModel::toggleCustomSchedule,
-                onDeleteSchedule = viewModel::deleteCustomSchedule,
-                onStartFocus = viewModel::startFocusSession,
-                onOpenHistory = { navController.navigate(Routes.HISTORY) },
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                onOpenSpaces = { navController.navigate(Routes.SPACES) },
-                onOpenQuotes = { navController.navigate(Routes.QUOTES) },
-                onOpenPermissions = { navController.navigate(Routes.PERMISSIONS) },
-            )
-        }
-
-        composable(Routes.HISTORY) {
-            FocusHistoryScreen(
-                sessions = sessions,
-                onBack = { navController.popBackStack() },
-            )
-        }
-
-        composable(Routes.SETTINGS) {
-            SettingsScreen(
-                permissionStatus = permissionStatus,
-                shizukuStatus = shizukuStatus,
-                nightAutoZenEnabled = prefs.nightAutoZenEnabled,
-                onNightAutoZenChange = viewModel::setNightAutoZenEnabled,
-                onOpenPermissions = { navController.navigate(Routes.PERMISSIONS) },
-                onOpenSpaces = { navController.navigate(Routes.SPACES) },
-                onOpenQuotes = { navController.navigate(Routes.QUOTES) },
-                onManualSafetyReset = viewModel::runManualSafetyReset,
-                onBack = { navController.popBackStack() },
-            )
-        }
-
-        composable(Routes.SPACES) {
-            WhitelistSpacesScreen(
-                spaces = spaces,
-                selectedSpaceId = prefs.lastSpaceId ?: spaces.firstOrNull()?.id,
-                spaceAppCounts = spaceAppCounts,
-                onSelectSpace = viewModel::selectSpace,
-                onEditApps = { spaceId, spaceName ->
-                    navController.navigate(Routes.appPicker(spaceId, spaceName))
+                exitTransition = {
+                    fadeOut(animationSpec = tween(180))
                 },
-                onCreateSpace = viewModel::createSpace,
-                onRenameSpace = viewModel::renameSpace,
-                onDeleteSpace = viewModel::deleteSpace,
-                onBack = { navController.popBackStack() },
-            )
-        }
+                popEnterTransition = {
+                    fadeIn(animationSpec = tween(220))
+                },
+                popExitTransition = {
+                    fadeOut(animationSpec = tween(200)) + slideOutHorizontally(
+                        animationSpec = tween(200),
+                        targetOffsetX = { it / 14 },
+                    )
+                },
+            ) {
+                composable(Routes.HOME) {
+                    HomeScreen(
+                        prefs = prefs,
+                        spaces = spaces,
+                        spaceAppCounts = spaceAppCounts,
+                        schedules = schedules,
+                        permissionStatus = permissionStatus,
+                        shizukuStatus = shizukuStatus,
+                        onSelectMode = viewModel::selectMode,
+                        onDurationChange = viewModel::selectDurationMinutes,
+                        onSelectSpace = viewModel::selectSpace,
+                        onEditQuoteQuick = { text, saveToLibrary ->
+                            if (saveToLibrary) {
+                                viewModel.addCustomQuote(text, selectImmediately = true)
+                            } else {
+                                viewModel.selectQuoteText(text)
+                            }
+                        },
+                        onAmbientEnabledChange = viewModel::setAmbientEnabled,
+                        onAmbientTrackChange = viewModel::setAmbientTrack,
+                        onAmbientVolumeChange = viewModel::setAmbientVolume,
+                        onAmbientSpeedChange = viewModel::setCurrentTrackSpeed,
+                        onNightAutoZenChange = viewModel::setNightAutoZenEnabled,
+                        onSaveSchedule = viewModel::saveCustomSchedule,
+                        onToggleSchedule = viewModel::toggleCustomSchedule,
+                        onDeleteSchedule = viewModel::deleteCustomSchedule,
+                        onStartFocus = viewModel::startFocusSession,
+                        onOpenHistory = { navController.navigate(Routes.HISTORY) },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onOpenSpaces = { navController.navigate(Routes.SPACES) },
+                        onOpenQuotes = { navController.navigate(Routes.QUOTES) },
+                        onOpenPermissions = { navController.navigate(Routes.PERMISSIONS) },
+                    )
+                }
 
-        composable(
-            route = Routes.APP_PICKER,
-            arguments = listOf(
-                navArgument("spaceId") { type = NavType.LongType },
-                navArgument("spaceName") { type = NavType.StringType },
-            ),
-        ) { backStackEntry ->
-            val spaceId = backStackEntry.arguments?.getLong("spaceId") ?: return@composable
-            val spaceName = Uri.decode(backStackEntry.arguments?.getString("spaceName") ?: "白名单")
-            val allowedPackages by viewModel.observeSpacePackages(spaceId)
-                .collectAsStateWithLifecycle(initialValue = emptySet())
+                composable(Routes.HISTORY) {
+                    FocusHistoryScreen(
+                        sessions = sessions,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
 
-            AppPickerScreen(
-                spaceName = spaceName,
-                installedApps = installedApps,
-                isLoading = appsLoading,
-                allowedPackages = allowedPackages,
-                onLoadApps = viewModel::loadInstalledAppsIfNeeded,
-                onToggleApp = { pkg, allowed -> viewModel.toggleAppInSpace(spaceId, pkg, allowed) },
-                onBack = { navController.popBackStack() },
-            )
-        }
+                composable(Routes.SETTINGS) {
+                    SettingsScreen(
+                        permissionStatus = permissionStatus,
+                        shizukuStatus = shizukuStatus,
+                        nightAutoZenEnabled = prefs.nightAutoZenEnabled,
+                        currentTheme = prefs.themeId,
+                        currentSpeedSliderStyle = prefs.speedSliderStyle,
+                        onNightAutoZenChange = viewModel::setNightAutoZenEnabled,
+                        onSelectTheme = viewModel::setThemeId,
+                        onSelectSpeedSliderStyle = viewModel::setSpeedSliderStyle,
+                        onOpenPermissions = { navController.navigate(Routes.PERMISSIONS) },
+                        onOpenSpaces = { navController.navigate(Routes.SPACES) },
+                        onOpenQuotes = { navController.navigate(Routes.QUOTES) },
+                        onManualSafetyReset = viewModel::runManualSafetyReset,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
 
-        composable(Routes.QUOTES) {
-            QuoteLibraryScreen(
-                quotes = quotes,
-                selectedQuoteText = prefs.selectedQuoteText,
-                onSelectQuote = viewModel::selectQuoteText,
-                onAddQuote = { viewModel.addCustomQuote(it, selectImmediately = true) },
-                onDeleteQuote = viewModel::deleteCustomQuote,
-                onBack = { navController.popBackStack() },
-            )
-        }
+                composable(Routes.SPACES) {
+                    WhitelistSpacesScreen(
+                        spaces = spaces,
+                        selectedSpaceId = prefs.lastSpaceId ?: spaces.firstOrNull()?.id,
+                        spaceAppCounts = spaceAppCounts,
+                        onSelectSpace = viewModel::selectSpace,
+                        onEditApps = { spaceId, spaceName ->
+                            navController.navigate(Routes.appPicker(spaceId, spaceName))
+                        },
+                        onCreateSpace = viewModel::createSpace,
+                        onRenameSpace = viewModel::renameSpace,
+                        onDeleteSpace = viewModel::deleteSpace,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
 
-        composable(Routes.PERMISSIONS) {
-            PermissionGuideScreen(
-                permissionStatus = permissionStatus,
-                shizukuStatus = shizukuStatus,
-                onRequestShizukuPermission = { viewModel.shizukuController.requestPermission() },
-                onRefresh = viewModel::refreshPermissions,
-                onBack = { navController.popBackStack() },
-            )
+                composable(
+                    route = Routes.APP_PICKER,
+                    arguments = listOf(
+                        navArgument("spaceId") { type = NavType.LongType },
+                        navArgument("spaceName") { type = NavType.StringType },
+                    ),
+                ) { backStackEntry ->
+                    val spaceId = backStackEntry.arguments?.getLong("spaceId") ?: return@composable
+                    val spaceName = Uri.decode(backStackEntry.arguments?.getString("spaceName") ?: "白名单")
+                    val allowedPackages by viewModel.observeSpacePackages(spaceId)
+                        .collectAsStateWithLifecycle(initialValue = emptySet())
+
+                    AppPickerScreen(
+                        spaceName = spaceName,
+                        installedApps = installedApps,
+                        isLoading = appsLoading,
+                        allowedPackages = allowedPackages,
+                        onLoadApps = viewModel::loadInstalledAppsIfNeeded,
+                        onToggleApp = { pkg, allowed -> viewModel.toggleAppInSpace(spaceId, pkg, allowed) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.QUOTES) {
+                    QuoteLibraryScreen(
+                        quotes = quotes,
+                        selectedQuoteText = prefs.selectedQuoteText,
+                        onSelectQuote = viewModel::selectQuoteText,
+                        onAddQuote = { viewModel.addCustomQuote(it, selectImmediately = true) },
+                        onDeleteQuote = viewModel::deleteCustomQuote,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Routes.PERMISSIONS) {
+                    PermissionGuideScreen(
+                        permissionStatus = permissionStatus,
+                        shizukuStatus = shizukuStatus,
+                        onRequestShizukuPermission = { viewModel.shizukuController.requestPermission() },
+                        onRefresh = viewModel::refreshPermissions,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+            }
         }
     }
 }

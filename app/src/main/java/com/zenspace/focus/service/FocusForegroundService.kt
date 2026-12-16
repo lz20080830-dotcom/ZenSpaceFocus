@@ -22,6 +22,7 @@ import com.zenspace.focus.ZenFocusApp
 import com.zenspace.focus.data.prefs.ActiveSessionSnapshot
 import com.zenspace.focus.domain.model.DurationDialMapper
 import com.zenspace.focus.domain.model.FocusMode
+import com.zenspace.focus.domain.model.SoundLibrary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -224,10 +225,12 @@ class FocusForegroundService : Service() {
         ambientObserveJob?.cancel()
         ambientObserveJob = serviceScope.launch {
             app.repository.prefs.userPrefsFlow.collect { prefs ->
+                val soundItem = SoundLibrary.findByIdOrDefault(this@FocusForegroundService, prefs.ambientTrackId)
                 audioPlayer.applyConfig(
                     enabled = prefs.ambientEnabled,
-                    track = prefs.ambientTrack,
+                    track = soundItem,
                     volume = prefs.ambientVolume,
+                    speed = prefs.speedForTrack(soundItem.id),
                 )
             }
         }

@@ -9,9 +9,9 @@ import com.zenspace.focus.data.local.entity.QuoteEntity
 import com.zenspace.focus.data.local.entity.ScheduledFocusEntity
 import com.zenspace.focus.data.local.entity.WhitelistSpaceEntity
 import com.zenspace.focus.data.prefs.UserPrefs
-import com.zenspace.focus.domain.model.AmbientTrack
 import com.zenspace.focus.domain.model.FocusMode
 import com.zenspace.focus.domain.model.InstalledAppInfo
+import com.zenspace.focus.domain.model.SoundItem
 import com.zenspace.focus.service.ActiveFocusUiState
 import com.zenspace.focus.service.CustomScheduleManager
 import com.zenspace.focus.service.FocusAccessibilityService
@@ -19,6 +19,8 @@ import com.zenspace.focus.service.FocusForegroundService
 import com.zenspace.focus.service.FocusRuntimeState
 import com.zenspace.focus.service.NightAutoZenScheduler
 import com.zenspace.focus.shizuku.ShizukuStatus
+import com.zenspace.focus.ui.components.SpeedSliderStyle
+import com.zenspace.focus.ui.theme.ZenThemeId
 import com.zenspace.focus.util.PermissionHelper
 import com.zenspace.focus.util.PermissionStatus
 import kotlinx.coroutines.flow.Flow
@@ -117,12 +119,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.prefs.setAmbientEnabled(enabled) }
     }
 
-    fun setAmbientTrack(track: AmbientTrack) {
-        viewModelScope.launch { repo.prefs.setAmbientTrack(track) }
+    fun setAmbientTrack(item: SoundItem) {
+        viewModelScope.launch { repo.prefs.setAmbientTrackId(item.id) }
     }
 
     fun setAmbientVolume(volume: Float) {
         viewModelScope.launch { repo.prefs.setAmbientVolume(volume) }
+    }
+
+    fun setCurrentTrackSpeed(speed: Float) {
+        val trackId = userPrefs.value.ambientTrackId
+        viewModelScope.launch { repo.prefs.setTrackSpeed(trackId, speed) }
+    }
+
+    fun setThemeId(themeId: ZenThemeId) {
+        viewModelScope.launch { repo.prefs.setThemeId(themeId) }
+    }
+
+    fun setSpeedSliderStyle(style: SpeedSliderStyle) {
+        viewModelScope.launch { repo.prefs.setSpeedSliderStyle(style) }
     }
 
     fun setNightAutoZenEnabled(enabled: Boolean) {

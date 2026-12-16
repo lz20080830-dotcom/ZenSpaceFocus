@@ -1,5 +1,7 @@
 package com.zenspace.focus.ui.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,7 +34,9 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Landscape
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Settings
@@ -66,6 +70,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,33 +78,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zenspace.focus.R
 import com.zenspace.focus.data.local.entity.ScheduledFocusEntity
 import com.zenspace.focus.data.local.entity.WhitelistSpaceEntity
 import com.zenspace.focus.data.prefs.UserPrefs
-import com.zenspace.focus.domain.model.AmbientTrack
 import com.zenspace.focus.domain.model.FocusMode
+import com.zenspace.focus.domain.model.SoundItem
+import com.zenspace.focus.domain.model.SoundLibrary
 import com.zenspace.focus.service.CustomScheduleManager
 import com.zenspace.focus.service.NightAutoZenScheduler
 import com.zenspace.focus.shizuku.ShizukuStatus
 import com.zenspace.focus.ui.components.AmbientSoundSheet
 import com.zenspace.focus.ui.components.DurationDial
-import com.zenspace.focus.ui.theme.ZenAmber
-import com.zenspace.focus.ui.theme.ZenBackground
-import com.zenspace.focus.ui.theme.ZenBorder
-import com.zenspace.focus.ui.theme.ZenBorderSoft
-import com.zenspace.focus.ui.theme.ZenDanger
-import com.zenspace.focus.ui.theme.ZenJade
-import com.zenspace.focus.ui.theme.ZenMintStrong
-import com.zenspace.focus.ui.theme.ZenOnAccent
-import com.zenspace.focus.ui.theme.ZenSurface
-import com.zenspace.focus.ui.theme.ZenSurfaceSolid
-import com.zenspace.focus.ui.theme.ZenTextFaint
-import com.zenspace.focus.ui.theme.ZenTextPrimary
-import com.zenspace.focus.ui.theme.ZenTextSecondary
+import com.zenspace.focus.ui.components.zenBounceClickable
+import com.zenspace.focus.ui.theme.ZenTheme
 import com.zenspace.focus.util.PermissionStatus
 import com.zenspace.focus.util.ProtectionTier
 import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 fun HomeScreen(
@@ -114,8 +110,9 @@ fun HomeScreen(
     onSelectSpace: (Long) -> Unit,
     onEditQuoteQuick: (String, Boolean) -> Unit,
     onAmbientEnabledChange: (Boolean) -> Unit,
-    onAmbientTrackChange: (AmbientTrack) -> Unit,
+    onAmbientTrackChange: (SoundItem) -> Unit,
     onAmbientVolumeChange: (Float) -> Unit,
+    onAmbientSpeedChange: (Float) -> Unit,
     onNightAutoZenChange: (Boolean) -> Unit,
     onSaveSchedule: (ScheduledFocusEntity) -> Unit,
     onToggleSchedule: (ScheduledFocusEntity, Boolean) -> Unit,
@@ -127,7 +124,15 @@ fun HomeScreen(
     onOpenQuotes: () -> Unit,
     onOpenPermissions: () -> Unit,
 ) {
-    val accentColor = if (prefs.lastMode == FocusMode.SUPER_ZEN) ZenAmber else ZenJade
+    val context = LocalContext.current
+    val colors = ZenTheme.colors
+    val themeId = ZenTheme.themeId
+    val accentColor = if (prefs.lastMode == FocusMode.SUPER_ZEN) colors.amber else colors.accent
+    val currentSound = remember(context, prefs.ambientTrackId) {
+        SoundLibrary.findByIdOrDefault(context, prefs.ambientTrackId)
+    }
+    val currentSpeed = prefs.speedForTrack(currentSound.id)
+
     var showAmbientSheet by remember { mutableStateOf(false) }
     var showQuickQuoteDialog by remember { mutableStateOf(false) }
     var showSuperZenConfirmDialog by remember { mutableStateOf(false) }
@@ -145,7 +150,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
 
     Scaffold(
-        containerColor = ZenBackground,
+        containerColor = colors.background,
         bottomBar = {
             HomeBottomNavBar(
                 currentPage = pagerState.currentPage,
@@ -162,7 +167,7 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // 顶部品牌栏固定在上方：禅静空间 / 留一点时间给自己 + 氛围声胶囊 + 记录/设置
+            // 顶部品牌栏固定在上方：禅静空间 / 留一点时间给自己 + 声景胶囊 + 记录/设置
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -176,44 +181,55 @@ fun HomeScreen(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.6.sp,
-                        color = ZenTextPrimary,
+                        color = colors.textPrimary,
                     )
                     Text(
                         text = "留一点时间给自己",
                         fontSize = 11.sp,
-                        color = ZenTextFaint,
+                        color = colors.textFaint,
                         letterSpacing = 0.8.sp,
                     )
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val soundBadgeText = if (prefs.ambientEnabled) {
+                        if (abs(currentSpeed - UserPrefs.DEFAULT_SPEED) >= 0.01f) {
+                            "${currentSound.displayName} ${String.format(Locale.US, "%.2fx", currentSpeed)}"
+                        } else {
+                            currentSound.displayName
+                        }
+                    } else {
+                        "静默"
+                    }
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(ZenSurface)
-                            .border(1.dp, ZenBorder, CircleShape)
-                            .clickable { showAmbientSheet = true }
+                            .background(colors.surface)
+                            .border(1.dp, colors.border, CircleShape)
+                            .zenBounceClickable { showAmbientSheet = true }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             imageVector = if (prefs.ambientEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
-                            contentDescription = "氛围声",
-                            tint = if (prefs.ambientEnabled) ZenMintStrong else ZenTextSecondary,
+                            contentDescription = "专注声景",
+                            tint = if (prefs.ambientEnabled) colors.accentStrong else colors.textSecondary,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (prefs.ambientEnabled) prefs.ambientTrack.displayName else "静默",
+                            text = soundBadgeText,
                             fontSize = 12.sp,
-                            color = if (prefs.ambientEnabled) ZenMintStrong else ZenTextSecondary,
+                            color = if (prefs.ambientEnabled) colors.accentStrong else colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     IconButton(onClick = onOpenHistory) {
-                        Icon(Icons.Rounded.History, contentDescription = "专注记录", tint = ZenTextSecondary)
+                        Icon(Icons.Rounded.History, contentDescription = "专注记录", tint = colors.textSecondary)
                     }
                     IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "空间设置", tint = ZenTextSecondary)
+                        Icon(Icons.Rounded.Settings, contentDescription = "空间设置", tint = colors.textSecondary)
                     }
                 }
             }
@@ -229,6 +245,8 @@ fun HomeScreen(
                     FocusMainPage(
                         prefs = prefs,
                         accentColor = accentColor,
+                        sceneTitle = themeId.sceneTitle,
+                        backgroundResId = themeId.backgroundResId,
                         selectedSpace = selectedSpace,
                         spaceAppCounts = spaceAppCounts,
                         tier = tier,
@@ -288,11 +306,14 @@ fun HomeScreen(
     if (showAmbientSheet) {
         AmbientSoundSheet(
             enabled = prefs.ambientEnabled,
-            selectedTrack = prefs.ambientTrack,
+            selectedTrackId = currentSound.id,
             volume = prefs.ambientVolume,
+            currentSpeed = currentSpeed,
+            speedSliderStyle = prefs.speedSliderStyle,
             onToggleEnabled = onAmbientEnabledChange,
             onSelectTrack = onAmbientTrackChange,
             onVolumeChange = onAmbientVolumeChange,
+            onSpeedChange = onAmbientSpeedChange,
             onDismiss = { showAmbientSheet = false },
         )
     }
@@ -301,7 +322,7 @@ fun HomeScreen(
         var draft by remember(prefs.selectedQuoteText) { mutableStateOf(prefs.selectedQuoteText) }
         AlertDialog(
             onDismissRequest = { showQuickQuoteDialog = false },
-            containerColor = ZenSurfaceSolid,
+            containerColor = colors.surfaceSolid,
             title = { Text("专注文案") },
             text = {
                 OutlinedTextField(
@@ -321,7 +342,7 @@ fun HomeScreen(
                         }
                     },
                 ) {
-                    Text("保存并存入文案库", color = ZenMintStrong)
+                    Text("保存并存入文案库", color = colors.accentStrong)
                 }
             },
             dismissButton = {
@@ -333,7 +354,7 @@ fun HomeScreen(
                         showQuickQuoteDialog = false
                     },
                 ) {
-                    Text("仅本次使用", color = ZenTextSecondary)
+                    Text("仅本次使用", color = colors.textSecondary)
                 }
             },
         )
@@ -342,14 +363,14 @@ fun HomeScreen(
     if (showSuperZenConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showSuperZenConfirmDialog = false },
-            containerColor = ZenSurfaceSolid,
+            containerColor = colors.surfaceSolid,
             title = { Text("开始超禅？") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("倒计时结束前没有提前结束入口，仅支持接听来电与拨打紧急电话；结束后自动解除所有限制。")
                     Text(
                         text = "当前防护等级：${tier.label} — ${tier.summary}",
-                        color = if (tier == ProtectionTier.FULL_LOCK) ZenMintStrong else ZenAmber,
+                        color = if (tier == ProtectionTier.FULL_LOCK) colors.accentStrong else colors.amber,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -361,8 +382,8 @@ fun HomeScreen(
                         onStartFocus()
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ZenJade,
-                        contentColor = ZenOnAccent,
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent,
                     ),
                 ) {
                     Text("进入超禅")
@@ -370,7 +391,7 @@ fun HomeScreen(
             },
             dismissButton = {
                 OutlinedButton(onClick = { showSuperZenConfirmDialog = false }) {
-                    Text("再想想", color = ZenTextSecondary)
+                    Text("再想想", color = colors.textSecondary)
                 }
             },
         )
@@ -379,7 +400,7 @@ fun HomeScreen(
     if (showExactAlarmPrompt) {
         AlertDialog(
             onDismissRequest = { showExactAlarmPrompt = false },
-            containerColor = ZenSurfaceSolid,
+            containerColor = colors.surfaceSolid,
             title = { Text("建议开启精确闹钟与通知权限") },
             text = {
                 Text("为确保每日 00:25 提前提醒、00:30–06:00 夜间超禅及自定义定时专注准时触发，请前往权限引导页允许「闹钟和提醒」与「通知」。")
@@ -391,12 +412,12 @@ fun HomeScreen(
                         onOpenPermissions()
                     },
                 ) {
-                    Text("前往配置", color = ZenMintStrong)
+                    Text("前往配置", color = colors.accentStrong)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showExactAlarmPrompt = false }) {
-                    Text("稍后", color = ZenTextSecondary)
+                    Text("稍后", color = colors.textSecondary)
                 }
             },
         )
@@ -425,7 +446,7 @@ fun HomeScreen(
     pendingDeleteSchedule?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDeleteSchedule = null },
-            containerColor = ZenSurfaceSolid,
+            containerColor = colors.surfaceSolid,
             title = { Text("删除该定时规则？") },
             text = {
                 val range = "${CustomScheduleManager.formatTime(target.startHour, target.startMinute)} – ${
@@ -440,12 +461,12 @@ fun HomeScreen(
                         pendingDeleteSchedule = null
                     },
                 ) {
-                    Text("删除", color = ZenDanger)
+                    Text("删除", color = colors.danger)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteSchedule = null }) {
-                    Text("取消", color = ZenTextSecondary)
+                    Text("取消", color = colors.textSecondary)
                 }
             },
         )
@@ -457,17 +478,18 @@ private fun HomeBottomNavBar(
     currentPage: Int,
     onSelectPage: (Int) -> Unit,
 ) {
+    val colors = ZenTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(ZenSurfaceSolid)
+            .background(colors.surfaceSolid)
             .navigationBarsPadding(),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(ZenBorderSoft),
+                .background(colors.borderSoft),
         )
         Row(
             modifier = Modifier
@@ -502,16 +524,17 @@ private fun BottomNavTabItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val bgColor = if (selected) ZenJade.copy(alpha = 0.16f) else Color.Transparent
-    val borderColor = if (selected) ZenJade.copy(alpha = 0.35f) else Color.Transparent
-    val contentColor = if (selected) ZenMintStrong else ZenTextSecondary
+    val colors = ZenTheme.colors
+    val bgColor = if (selected) colors.accent.copy(alpha = 0.16f) else Color.Transparent
+    val borderColor = if (selected) colors.accent.copy(alpha = 0.35f) else Color.Transparent
+    val contentColor = if (selected) colors.accentStrong else colors.textSecondary
 
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .background(bgColor)
             .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .zenBounceClickable(pressedScale = 0.96f, onClick = onClick)
             .padding(vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -536,6 +559,8 @@ private fun BottomNavTabItem(
 private fun FocusMainPage(
     prefs: UserPrefs,
     accentColor: Color,
+    sceneTitle: String,
+    backgroundResId: Int,
     selectedSpace: WhitelistSpaceEntity?,
     spaceAppCounts: Map<Long, Int>,
     tier: ProtectionTier,
@@ -549,6 +574,9 @@ private fun FocusMainPage(
     onQuickQuoteClick: () -> Unit,
     onStartClick: () -> Unit,
 ) {
+    val colors = ZenTheme.colors
+    val isDark = ZenTheme.isDark
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -561,13 +589,13 @@ private fun FocusMainPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(ZenSurface)
+                .background(colors.surface)
                 .border(
                     width = 1.dp,
-                    color = if (tier == ProtectionTier.UNPROTECTED) ZenAmber.copy(alpha = 0.55f) else ZenBorder,
+                    color = if (tier == ProtectionTier.UNPROTECTED) colors.amber.copy(alpha = 0.55f) else colors.border,
                     shape = RoundedCornerShape(16.dp),
                 )
-                .clickable { onOpenPermissions() }
+                .zenBounceClickable(pressedScale = 0.985f) { onOpenPermissions() }
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -577,12 +605,12 @@ private fun FocusMainPage(
                     text = "原生守护 · ${tier.label}（$readyCount/$totalPermissionCount）",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (tier == ProtectionTier.UNPROTECTED) ZenAmber else ZenMintStrong,
+                    color = if (tier == ProtectionTier.UNPROTECTED) colors.amber else colors.accentStrong,
                 )
                 Text(
                     text = tier.summary,
                     fontSize = 11.5.sp,
-                    color = ZenTextSecondary,
+                    color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -590,38 +618,53 @@ private fun FocusMainPage(
             Text(
                 text = "配置",
                 fontSize = 12.sp,
-                color = ZenJade,
+                color = colors.accent,
             )
         }
 
-        // 雾间山谷主舞台卡片
+        // 主题山谷主舞台卡片（支持背景图平滑交叉淡化）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(26.dp))
-                .border(1.dp, ZenBorder, RoundedCornerShape(26.dp)),
+                .border(1.dp, colors.border, RoundedCornerShape(26.dp)),
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.zen_valley_dawn),
-                contentDescription = "雾间山谷",
-                contentScale = ContentScale.Crop,
+            Crossfade(
+                targetState = backgroundResId,
+                animationSpec = tween(durationMillis = 480),
                 modifier = Modifier.matchParentSize(),
-            )
+                label = "theme_stage_bg",
+            ) { resId ->
+                Image(
+                    painter = painterResource(id = resId),
+                    contentDescription = sceneTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0x9E071718),
-                                Color(0x3D071718),
-                                Color(0xC7071718),
-                            )
+                            colors = if (isDark) {
+                                listOf(
+                                    colors.background.copy(alpha = 0.62f),
+                                    colors.background.copy(alpha = 0.24f),
+                                    colors.background.copy(alpha = 0.78f),
+                                )
+                            } else {
+                                listOf(
+                                    colors.background.copy(alpha = 0.42f),
+                                    colors.background.copy(alpha = 0.18f),
+                                    colors.background.copy(alpha = 0.56f),
+                                )
+                            }
                         )
                     ),
             )
 
-            // 右上角「雾间山谷」角标
+            // 右上角场景角标
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -631,14 +674,14 @@ private fun FocusMainPage(
                 Icon(
                     imageVector = Icons.Rounded.Landscape,
                     contentDescription = null,
-                    tint = ZenTextPrimary.copy(alpha = 0.68f),
+                    tint = colors.textPrimary.copy(alpha = 0.68f),
                     modifier = Modifier.size(14.dp),
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
-                    text = "雾间山谷",
+                    text = sceneTitle,
                     fontSize = 11.5.sp,
-                    color = ZenTextPrimary.copy(alpha = 0.68f),
+                    color = colors.textPrimary.copy(alpha = 0.68f),
                     letterSpacing = 1.sp,
                 )
             }
@@ -655,8 +698,8 @@ private fun FocusMainPage(
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color(0x8C071718))
-                        .border(1.dp, ZenBorder, CircleShape)
+                        .background(colors.surfaceElevated)
+                        .border(1.dp, colors.border, CircleShape)
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -667,25 +710,25 @@ private fun FocusMainPage(
                                 .clip(CircleShape)
                                 .background(
                                     if (selected) {
-                                        Brush.linearGradient(listOf(ZenMintStrong, ZenJade))
+                                        Brush.linearGradient(listOf(colors.accentStrong, colors.accent))
                                     } else {
                                         Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
                                     }
                                 )
-                                .clickable { onSelectMode(mode) }
+                                .zenBounceClickable(pressedScale = 0.96f) { onSelectMode(mode) }
                                 .padding(horizontal = 22.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
                                 imageVector = if (mode == FocusMode.LIGHT_ZEN) Icons.Rounded.Spa else Icons.Rounded.Lock,
                                 contentDescription = null,
-                                tint = if (selected) ZenOnAccent else ZenTextSecondary,
+                                tint = if (selected) colors.onAccent else colors.textSecondary,
                                 modifier = Modifier.size(15.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = mode.displayName,
-                                color = if (selected) ZenOnAccent else ZenTextSecondary,
+                                color = if (selected) colors.onAccent else colors.textSecondary,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                 fontSize = 14.sp,
                             )
@@ -699,16 +742,16 @@ private fun FocusMainPage(
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(Color(0x99071718))
-                            .border(1.dp, ZenBorder, CircleShape)
-                            .clickable { onOpenSpaces() }
+                            .background(if (isDark) colors.background.copy(alpha = 0.6f) else colors.surface)
+                            .border(1.dp, colors.border, CircleShape)
+                            .zenBounceClickable { onOpenSpaces() }
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Apps,
                             contentDescription = null,
-                            tint = ZenJade,
+                            tint = colors.accent,
                             modifier = Modifier.size(14.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -716,7 +759,7 @@ private fun FocusMainPage(
                         Text(
                             text = "${selectedSpace?.name ?: "未选空间"} · 已放行 $count 个应用",
                             fontSize = 12.sp,
-                            color = ZenTextPrimary,
+                            color = colors.textPrimary,
                         )
                     }
                 }
@@ -731,21 +774,21 @@ private fun FocusMainPage(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Button(
-                    onClick = onStartClick,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ZenJade,
-                        contentColor = ZenOnAccent,
-                    ),
+                // 带回弹微交互的主开始按钮
+                Box(
                     modifier = Modifier
                         .height(48.dp)
-                        .width(196.dp),
+                        .width(196.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(colors.accentStrong, colors.accent)))
+                        .zenBounceClickable(pressedScale = 0.95f, onClick = onStartClick),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "开始${prefs.lastMode.displayName}",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
+                        color = colors.onAccent,
                     )
                 }
 
@@ -762,7 +805,7 @@ private fun FocusMainPage(
                     Text(
                         text = "「 ${prefs.selectedQuoteText} 」",
                         fontSize = 14.sp,
-                        color = ZenTextPrimary.copy(alpha = 0.88f),
+                        color = colors.textPrimary.copy(alpha = 0.88f),
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -771,13 +814,13 @@ private fun FocusMainPage(
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = "编辑文案",
-                        tint = ZenTextSecondary,
+                        tint = colors.textSecondary,
                         modifier = Modifier.size(13.dp),
                     )
                 }
 
                 TextButton(onClick = onOpenQuotes) {
-                    Text(text = "打开文案库", fontSize = 12.sp, color = ZenJade)
+                    Text(text = "打开文案库", fontSize = 12.sp, color = colors.accent)
                 }
 
                 Text(
@@ -787,7 +830,7 @@ private fun FocusMainPage(
                         "超禅到时自动结束 · 拖动圆盘或点击时长输入"
                     },
                     fontSize = 11.5.sp,
-                    color = ZenTextPrimary.copy(alpha = 0.65f),
+                    color = colors.textPrimary.copy(alpha = 0.65f),
                 )
             }
         }
@@ -808,6 +851,7 @@ private fun SchedulePage(
     onToggleSchedule: (ScheduledFocusEntity, Boolean) -> Unit,
     onDeleteScheduleClick: (ScheduledFocusEntity) -> Unit,
 ) {
+    val colors = ZenTheme.colors
     val spaceNameById = remember(spaces) { spaces.associate { it.id to it.name } }
 
     Column(
@@ -822,8 +866,8 @@ private fun SchedulePage(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(ZenSurface)
-                .border(1.dp, ZenBorder, RoundedCornerShape(20.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.border, RoundedCornerShape(20.dp))
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -840,14 +884,14 @@ private fun SchedulePage(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(ZenJade.copy(alpha = 0.14f))
-                            .border(1.dp, ZenJade.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
+                            .background(colors.accent.copy(alpha = 0.14f))
+                            .border(1.dp, colors.accent.copy(alpha = 0.28f), RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             Icons.Rounded.Bedtime,
                             contentDescription = null,
-                            tint = ZenMintStrong,
+                            tint = colors.accentStrong,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -857,7 +901,7 @@ private fun SchedulePage(
                             text = "夜间自动超禅",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = ZenTextPrimary,
+                            color = colors.textPrimary,
                         )
                         Text(
                             text = if (nightSwitchLocked) {
@@ -866,7 +910,7 @@ private fun SchedulePage(
                                 "每天固定时段，给休息留一份安静"
                             },
                             fontSize = 12.sp,
-                            color = if (nightSwitchLocked) ZenAmber else ZenTextSecondary,
+                            color = if (nightSwitchLocked) colors.amber else colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -884,19 +928,19 @@ private fun SchedulePage(
                 icon = Icons.Rounded.NotificationsActive,
                 time = "00:25",
                 label = "提前 5 分钟无声强弹窗提醒",
-                tint = ZenJade,
+                tint = colors.accent,
             )
             NightStepRow(
                 icon = Icons.Rounded.Lock,
                 time = "00:30",
                 label = "自动进入超禅（中途不可修改）",
-                tint = ZenJade,
+                tint = colors.accent,
             )
             NightStepRow(
                 icon = Icons.Rounded.WbTwilight,
                 time = "06:00",
                 label = "自动结束并恢复勿扰与状态栏",
-                tint = ZenAmber,
+                tint = colors.amber,
             )
         }
 
@@ -905,8 +949,8 @@ private fun SchedulePage(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(ZenSurface)
-                .border(1.dp, ZenBorder, RoundedCornerShape(20.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.border, RoundedCornerShape(20.dp))
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -920,27 +964,27 @@ private fun SchedulePage(
                         text = "自定义定时专注",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = ZenTextPrimary,
+                        color = colors.textPrimary,
                     )
                     Text(
                         text = "自由增添轻禅 / 超禅时段，支持跨午夜",
                         fontSize = 12.sp,
-                        color = ZenTextSecondary,
+                        color = colors.textSecondary,
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(ZenJade)
-                        .clickable(onClick = onAddScheduleClick)
+                        .background(colors.accent)
+                        .zenBounceClickable(pressedScale = 0.95f, onClick = onAddScheduleClick)
                         .padding(horizontal = 13.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "添加定时",
-                        tint = ZenOnAccent,
+                        tint = colors.onAccent,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(3.dp))
@@ -948,7 +992,7 @@ private fun SchedulePage(
                         text = "添加",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = ZenOnAccent,
+                        color = colors.onAccent,
                     )
                 }
             }
@@ -958,8 +1002,8 @@ private fun SchedulePage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x66071718))
-                        .border(1.dp, ZenBorderSoft, RoundedCornerShape(14.dp))
+                        .background(colors.surfaceElevated)
+                        .border(1.dp, colors.borderSoft, RoundedCornerShape(14.dp))
                         .clickable(onClick = onAddScheduleClick)
                         .padding(horizontal = 16.dp, vertical = 22.dp),
                     contentAlignment = Alignment.Center,
@@ -967,7 +1011,7 @@ private fun SchedulePage(
                     Text(
                         text = "暂无自定义定时，点击右上角「+ 添加」自由设定轻禅或超禅时段",
                         fontSize = 12.5.sp,
-                        color = ZenTextSecondary,
+                        color = colors.textSecondary,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -999,9 +1043,10 @@ private fun CustomScheduleCard(
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
+    val colors = ZenTheme.colors
     val mode = rule.focusMode()
     val isSuper = mode == FocusMode.SUPER_ZEN
-    val accent = if (isSuper) ZenAmber else ZenJade
+    val accent = if (isSuper) colors.amber else colors.accent
     val startText = CustomScheduleManager.formatTime(rule.startHour, rule.startMinute)
     val endText = CustomScheduleManager.formatTime(rule.endHour, rule.endMinute)
     val spansMidnight = (rule.endHour * 60 + rule.endMinute) <= (rule.startHour * 60 + rule.startMinute)
@@ -1017,10 +1062,10 @@ private fun CustomScheduleCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(15.dp))
-            .background(Color(0x7A071718))
+            .background(colors.surfaceElevated)
             .border(
                 width = 1.dp,
-                color = if (locked) ZenAmber.copy(alpha = 0.5f) else ZenBorderSoft,
+                color = if (locked) colors.amber.copy(alpha = 0.5f) else colors.borderSoft,
                 shape = RoundedCornerShape(15.dp),
             )
             .clickable(enabled = !locked, onClick = onEdit)
@@ -1051,7 +1096,7 @@ private fun CustomScheduleCard(
                     text = "$startText – ${if (spansMidnight) "次日 " else ""}$endText",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (rule.enabled) ZenMintStrong else ZenTextSecondary,
+                    color = if (rule.enabled) colors.accentStrong else colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1065,7 +1110,7 @@ private fun CustomScheduleCard(
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "删除定时",
-                        tint = if (locked) ZenTextFaint.copy(alpha = 0.4f) else ZenTextSecondary,
+                        tint = if (locked) colors.textFaint.copy(alpha = 0.4f) else colors.textSecondary,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -1091,7 +1136,7 @@ private fun CustomScheduleCard(
                 metaParts.joinToString(" · ")
             },
             fontSize = 11.5.sp,
-            color = if (locked) ZenAmber else ZenTextSecondary,
+            color = if (locked) colors.amber else colors.textSecondary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1106,6 +1151,7 @@ private fun CustomScheduleEditorDialog(
     onDismiss: () -> Unit,
     onConfirm: (ScheduledFocusEntity) -> Unit,
 ) {
+    val colors = ZenTheme.colors
     var mode by remember { mutableStateOf(initial?.focusMode() ?: FocusMode.LIGHT_ZEN) }
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var startHour by remember { mutableIntStateOf(initial?.startHour ?: 20) }
@@ -1115,17 +1161,18 @@ private fun CustomScheduleEditorDialog(
     var daysMask by remember { mutableIntStateOf(initial?.daysMask ?: ScheduledFocusEntity.ALL_DAYS_MASK) }
     var spaceId by remember { mutableStateOf(initial?.spaceId ?: defaultSpaceId) }
     var remindBefore5Min by remember { mutableStateOf(initial?.remindBefore5Min ?: true) }
+    var useKeyboardInput by remember { mutableStateOf(false) }
 
     val durationMin = CustomScheduleManager.computeDurationMinutes(startHour, startMinute, endHour, endMinute)
     val spansMidnight = (endHour * 60 + endMinute) <= (startHour * 60 + startMinute)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = ZenSurfaceSolid,
+        containerColor = colors.surfaceSolid,
         title = {
             Text(
                 text = if (initial == null) "添加定时专注" else "编辑定时专注",
-                color = ZenTextPrimary,
+                color = colors.textPrimary,
             )
         },
         text = {
@@ -1135,19 +1182,18 @@ private fun CustomScheduleEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // 模式选择：轻禅 / 超禅
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(CircleShape)
-                        .background(Color(0x8C071718))
-                        .border(1.dp, ZenBorder, CircleShape)
+                        .background(colors.surfaceElevated)
+                        .border(1.dp, colors.border, CircleShape)
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     listOf(FocusMode.LIGHT_ZEN, FocusMode.SUPER_ZEN).forEach { item ->
                         val selected = mode == item
-                        val activeColor = if (item == FocusMode.SUPER_ZEN) ZenAmber else ZenJade
+                        val activeColor = if (item == FocusMode.SUPER_ZEN) colors.amber else colors.accent
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -1161,19 +1207,18 @@ private fun CustomScheduleEditorDialog(
                                 text = item.displayName,
                                 fontSize = 13.5.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) ZenOnAccent else ZenTextSecondary,
+                                color = if (selected) colors.onAccent else colors.textSecondary,
                             )
                         }
                     }
                 }
 
-                // 轻禅白名单空间选择
                 if (mode == FocusMode.LIGHT_ZEN && spaces.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "轻禅放行空间",
                             fontSize = 12.sp,
-                            color = ZenTextSecondary,
+                            color = colors.textSecondary,
                         )
                         Row(
                             modifier = Modifier
@@ -1186,12 +1231,12 @@ private fun CustomScheduleEditorDialog(
                                 Text(
                                     text = space.name,
                                     fontSize = 12.sp,
-                                    color = if (picked) ZenOnAccent else ZenTextPrimary,
+                                    color = if (picked) colors.onAccent else colors.textPrimary,
                                     fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Normal,
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(if (picked) ZenJade else Color(0x73071718))
-                                        .border(1.dp, if (picked) ZenJade else ZenBorderSoft, CircleShape)
+                                        .background(if (picked) colors.accent else colors.surfaceElevated)
+                                        .border(1.dp, if (picked) colors.accent else colors.borderSoft, CircleShape)
                                         .clickable { spaceId = space.id }
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
@@ -1200,7 +1245,6 @@ private fun CustomScheduleEditorDialog(
                     }
                 }
 
-                // 可选名称
                 OutlinedTextField(
                     value = name,
                     onValueChange = { if (it.length <= 20) name = it },
@@ -1210,11 +1254,61 @@ private fun CustomScheduleEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                // 开始与结束时间调节
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "时间段",
+                        fontSize = 12.sp,
+                        color = colors.textSecondary,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.borderSoft, CircleShape)
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        listOf(
+                            Triple(false, "微调", Icons.Rounded.Tune),
+                            Triple(true, "键盘输入", Icons.Rounded.Keyboard),
+                        ).forEach { (isKb, label, icon) ->
+                            val active = useKeyboardInput == isKb
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (active) colors.accent else Color.Transparent)
+                                    .clickable { useKeyboardInput = isKb }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (active) colors.onAccent else colors.textSecondary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) colors.onAccent else colors.textSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 TimePickerStepperRow(
                     label = "开始时间",
                     hour = startHour,
                     minute = startMinute,
+                    useKeyboardInput = useKeyboardInput,
+                    onSwitchToKeyboard = { useKeyboardInput = true },
                     onChange = { h, m ->
                         startHour = h
                         startMinute = m
@@ -1224,6 +1318,8 @@ private fun CustomScheduleEditorDialog(
                     label = "结束时间",
                     hour = endHour,
                     minute = endMinute,
+                    useKeyboardInput = useKeyboardInput,
+                    onSwitchToKeyboard = { useKeyboardInput = true },
                     onChange = { h, m ->
                         endHour = h
                         endMinute = m
@@ -1233,17 +1329,16 @@ private fun CustomScheduleEditorDialog(
                 Text(
                     text = "预计时长：${formatDurationBrief(durationMin)}${if (spansMidnight) "（跨午夜至次日）" else ""}",
                     fontSize = 12.sp,
-                    color = if (mode == FocusMode.SUPER_ZEN) ZenAmber else ZenMintStrong,
+                    color = if (mode == FocusMode.SUPER_ZEN) colors.amber else colors.accentStrong,
                 )
 
-                // 重复日期选择
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(text = "重复日期", fontSize = 12.sp, color = ZenTextSecondary)
+                        Text(text = "重复日期", fontSize = 12.sp, color = colors.textSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(
                                 "每天" to ScheduledFocusEntity.ALL_DAYS_MASK,
@@ -1254,10 +1349,10 @@ private fun CustomScheduleEditorDialog(
                                 Text(
                                     text = presetLabel,
                                     fontSize = 11.sp,
-                                    color = if (active) ZenOnAccent else ZenTextSecondary,
+                                    color = if (active) colors.onAccent else colors.textSecondary,
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(if (active) ZenJade else Color(0x73071718))
+                                        .background(if (active) colors.accent else colors.surfaceElevated)
                                         .clickable { daysMask = presetMask }
                                         .padding(horizontal = 9.dp, vertical = 4.dp),
                                 )
@@ -1277,8 +1372,8 @@ private fun CustomScheduleEditorDialog(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(CircleShape)
-                                    .background(if (checked) ZenJade else Color(0x73071718))
-                                    .border(1.dp, if (checked) ZenJade else ZenBorderSoft, CircleShape)
+                                    .background(if (checked) colors.accent else colors.surfaceElevated)
+                                    .border(1.dp, if (checked) colors.accent else colors.borderSoft, CircleShape)
                                     .clickable {
                                         val toggled = daysMask xor bit
                                         if (toggled != 0) {
@@ -1291,14 +1386,13 @@ private fun CustomScheduleEditorDialog(
                                     text = label,
                                     fontSize = 12.sp,
                                     fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (checked) ZenOnAccent else ZenTextSecondary,
+                                    color = if (checked) colors.onAccent else colors.textSecondary,
                                 )
                             }
                         }
                     }
                 }
 
-                // 提前 5 分钟无声强弹窗提醒
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1308,12 +1402,12 @@ private fun CustomScheduleEditorDialog(
                         Text(
                             text = "提前 5 分钟无声强弹窗",
                             fontSize = 13.sp,
-                            color = ZenTextPrimary,
+                            color = colors.textPrimary,
                         )
                         Text(
                             text = "开始前 5 分钟弹出居中提醒",
                             fontSize = 11.sp,
-                            color = ZenTextSecondary,
+                            color = colors.textSecondary,
                         )
                     }
                     Switch(
@@ -1321,6 +1415,7 @@ private fun CustomScheduleEditorDialog(
                         onCheckedChange = { remindBefore5Min = it },
                     )
                 }
+                Spacer(modifier = Modifier.height(4.dp))
             }
         },
         confirmButton = {
@@ -1343,8 +1438,8 @@ private fun CustomScheduleEditorDialog(
                     onConfirm(entity)
                 },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ZenJade,
-                    contentColor = ZenOnAccent,
+                    containerColor = colors.accent,
+                    contentColor = colors.onAccent,
                 ),
             ) {
                 Text("保存")
@@ -1352,7 +1447,7 @@ private fun CustomScheduleEditorDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消", color = ZenTextSecondary)
+                Text("取消", color = colors.textSecondary)
             }
         },
     )
@@ -1363,71 +1458,150 @@ private fun TimePickerStepperRow(
     label: String,
     hour: Int,
     minute: Int,
+    useKeyboardInput: Boolean,
+    onSwitchToKeyboard: () -> Unit,
     onChange: (Int, Int) -> Unit,
 ) {
-    var hourText by remember(hour) { mutableStateOf(String.format("%02d", hour)) }
-    var minuteText by remember(minute) { mutableStateOf(String.format("%02d", minute)) }
+    val colors = ZenTheme.colors
+    var hourText by remember(useKeyboardInput) {
+        mutableStateOf(String.format(Locale.US, "%02d", hour))
+    }
+    var minuteText by remember(useKeyboardInput) {
+        mutableStateOf(String.format(Locale.US, "%02d", minute))
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x66071718))
-            .border(1.dp, ZenBorderSoft, RoundedCornerShape(12.dp))
+            .background(colors.surfaceElevated)
+            .border(1.dp, colors.borderSoft, RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(text = label, fontSize = 12.sp, color = ZenTextSecondary)
         Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            TimeStepperButton(text = "-") {
-                onChange((hour + 23) % 24, minute)
+            Text(text = label, fontSize = 12.sp, color = colors.textSecondary)
+            if (!useKeyboardInput) {
+                Text(
+                    text = "点数字可键盘输入",
+                    fontSize = 10.5.sp,
+                    color = colors.textFaint,
+                )
             }
-            OutlinedTextField(
-                value = hourText,
-                onValueChange = { raw ->
-                    val digits = raw.filter { it.isDigit() }.take(2)
-                    hourText = digits
-                    digits.toIntOrNull()?.let { parsed ->
-                        if (parsed in 0..23) onChange(parsed, minute)
-                    }
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f),
-            )
-            TimeStepperButton(text = "+") {
-                onChange((hour + 1) % 24, minute)
-            }
+        }
 
-            Text(
-                text = ":",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = ZenMintStrong,
-            )
-
-            TimeStepperButton(text = "-") {
-                onChange(hour, (minute + 55) % 60)
+        if (useKeyboardInput) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = hourText,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }.take(2)
+                        hourText = digits
+                        digits.toIntOrNull()?.let { parsed ->
+                            if (parsed in 0..23) onChange(parsed, minute)
+                        }
+                    },
+                    label = { Text("时 (0–23)") },
+                    singleLine = true,
+                    isError = hourText.isNotEmpty() && ((hourText.toIntOrNull() ?: -1) !in 0..23),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = ":",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.accentStrong,
+                )
+                OutlinedTextField(
+                    value = minuteText,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }.take(2)
+                        minuteText = digits
+                        digits.toIntOrNull()?.let { parsed ->
+                            if (parsed in 0..59) onChange(hour, parsed)
+                        }
+                    },
+                    label = { Text("分 (0–59)") },
+                    singleLine = true,
+                    isError = minuteText.isNotEmpty() && ((minuteText.toIntOrNull() ?: -1) !in 0..59),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
             }
-            OutlinedTextField(
-                value = minuteText,
-                onValueChange = { raw ->
-                    val digits = raw.filter { it.isDigit() }.take(2)
-                    minuteText = digits
-                    digits.toIntOrNull()?.let { parsed ->
-                        if (parsed in 0..59) onChange(hour, parsed)
-                    }
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f),
-            )
-            TimeStepperButton(text = "+") {
-                onChange(hour, (minute + 5) % 60)
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                TimeStepperButton(text = "-") {
+                    onChange((hour + 23) % 24, minute)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.surface)
+                        .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                        .clickable(onClick = onSwitchToKeyboard),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%02d", hour),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textBright,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                TimeStepperButton(text = "+") {
+                    onChange((hour + 1) % 24, minute)
+                }
+
+                Text(
+                    text = ":",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.accentStrong,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                )
+
+                TimeStepperButton(text = "-") {
+                    onChange(hour, (minute + 55) % 60)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.surface)
+                        .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                        .clickable(onClick = onSwitchToKeyboard),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%02d", minute),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textBright,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                TimeStepperButton(text = "+") {
+                    onChange(hour, (minute + 5) % 60)
+                }
             }
         }
     }
@@ -1438,12 +1612,13 @@ private fun TimeStepperButton(
     text: String,
     onClick: () -> Unit,
 ) {
+    val colors = ZenTheme.colors
     Box(
         modifier = Modifier
             .size(32.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(ZenJade.copy(alpha = 0.14f))
-            .border(1.dp, ZenBorder, RoundedCornerShape(8.dp))
+            .background(colors.accent.copy(alpha = 0.14f))
+            .border(1.dp, colors.border, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1451,7 +1626,7 @@ private fun TimeStepperButton(
             text = text,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
-            color = ZenMintStrong,
+            color = colors.accentStrong,
         )
     }
 }
@@ -1463,12 +1638,13 @@ private fun NightStepRow(
     label: String,
     tint: Color,
 ) {
+    val colors = ZenTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0x73071718))
-            .border(1.dp, ZenBorderSoft, RoundedCornerShape(14.dp))
+            .background(colors.surfaceElevated)
+            .border(1.dp, colors.borderSoft, RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1486,13 +1662,13 @@ private fun NightStepRow(
             text = time,
             fontSize = 15.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = ZenMintStrong,
+            color = colors.accentStrong,
         )
         Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = label,
             fontSize = 12.sp,
-            color = ZenTextSecondary,
+            color = colors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

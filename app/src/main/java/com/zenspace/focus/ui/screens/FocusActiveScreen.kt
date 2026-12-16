@@ -4,9 +4,12 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,22 +18,31 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -42,49 +54,88 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.zenspace.focus.R
 import com.zenspace.focus.data.prefs.UserPrefs
-import com.zenspace.focus.domain.model.AmbientTrack
 import com.zenspace.focus.domain.model.DurationDialMapper
 import com.zenspace.focus.domain.model.FocusMode
+import com.zenspace.focus.domain.model.SoundItem
+import com.zenspace.focus.domain.model.SoundLibrary
 import com.zenspace.focus.service.ActiveFocusUiState
 import com.zenspace.focus.ui.components.AmbientSoundSheet
-import com.zenspace.focus.ui.theme.ZenAmber
-import com.zenspace.focus.ui.theme.ZenBackground
-import com.zenspace.focus.ui.theme.ZenDanger
-import com.zenspace.focus.ui.theme.ZenJade
-import com.zenspace.focus.ui.theme.ZenMintStrong
-import com.zenspace.focus.ui.theme.ZenOnAccent
-import com.zenspace.focus.ui.theme.ZenSurfaceSolid
-import com.zenspace.focus.ui.theme.ZenTextBright
-import com.zenspace.focus.ui.theme.ZenTextPrimary
-import com.zenspace.focus.ui.theme.ZenTextSecondary
+import com.zenspace.focus.ui.theme.ZenTheme
+import java.util.Locale
+import kotlin.math.abs
 
+private data class AllowedAppShortcut(
+    val packageName: String,
+    val label: String,
+    val icon: ImageBitmap?,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FocusActiveScreen(
     activeState: ActiveFocusUiState,
     prefs: UserPrefs,
+    activeSpaceName: String? = null,
     onExitLightZen: () -> Unit,
     onAmbientEnabledChange: (Boolean) -> Unit,
-    onAmbientTrackChange: (AmbientTrack) -> Unit,
+    onAmbientTrackChange: (SoundItem) -> Unit,
     onAmbientVolumeChange: (Float) -> Unit,
+    onAmbientSpeedChange: (Float) -> Unit,
 ) {
     val context = LocalContext.current
+    val colors = ZenTheme.colors
+    val themeId = ZenTheme.themeId
+    val isDark = ZenTheme.isDark
     val isSuperZen = activeState.mode == FocusMode.SUPER_ZEN
-    val accentColor = if (isSuperZen) ZenAmber else ZenMintStrong
+    val accentColor = if (isSuperZen) colors.amber else colors.accentStrong
+
+    val currentSound = remember(context, prefs.ambientTrackId) {
+        SoundLibrary.findByIdOrDefault(context, prefs.ambientTrackId)
+    }
+    val currentSpeed = prefs.speedForTrack(currentSound.id)
 
     var showExitConfirm by remember { mutableStateOf(false) }
     var showAmbientSheet by remember { mutableStateOf(false) }
+    var showSpaceAppsSheet by remember { mutableStateOf(false) }
+
+    val allowedAppShortcuts = remember(activeState.allowedPackages, isSuperZen) {
+        if (isSuperZen) {
+            emptyList()
+        } else {
+            val pm = context.packageManager
+            activeState.allowedPackages
+                .asSequence()
+                .filter { it != context.packageName }
+                .mapNotNull { pkg ->
+                    if (pm.getLaunchIntentForPackage(pkg) == null) return@mapNotNull null
+                    runCatching {
+                        val appInfo = pm.getApplicationInfo(pkg, 0)
+                        val label = pm.getApplicationLabel(appInfo)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+                        val icon = runCatching {
+                            pm.getApplicationIcon(appInfo).toBitmap(112, 112).asImageBitmap()
+                        }.getOrNull()
+                        AllowedAppShortcut(packageName = pkg, label = label, icon = icon)
+                    }.getOrNull()
+                }
+                .sortedBy { it.label.lowercase(Locale.getDefault()) }
+                .toList()
+        }
+    }
 
     // 超禅期间隐藏系统状态栏与导航栏，结束后自动还原
     DisposableEffect(isSuperZen) {
@@ -108,27 +159,41 @@ fun FocusActiveScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ZenBackground),
+            .background(colors.background),
     ) {
-        // 雾间山谷暗调背景层
-        Image(
-            painter = painterResource(id = R.drawable.zen_valley_dawn),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(0.34f),
-        )
+        // 主题山谷暗调背景层
+        Crossfade(
+            targetState = themeId.backgroundResId,
+            animationSpec = tween(durationMillis = 480),
+            label = "active_theme_bg",
+        ) { resId ->
+            Image(
+                painter = painterResource(id = resId),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(if (isDark) 0.36f else 0.50f),
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(
-                            ZenBackground.copy(alpha = 0.72f),
-                            ZenBackground.copy(alpha = 0.48f),
-                            ZenBackground.copy(alpha = 0.90f),
-                        ),
+                        colors = if (isDark) {
+                            listOf(
+                                colors.background.copy(alpha = 0.70f),
+                                colors.background.copy(alpha = 0.44f),
+                                colors.background.copy(alpha = 0.88f),
+                            )
+                        } else {
+                            listOf(
+                                colors.background.copy(alpha = 0.48f),
+                                colors.background.copy(alpha = 0.24f),
+                                colors.background.copy(alpha = 0.62f),
+                            )
+                        },
                     ),
                 ),
         )
@@ -175,7 +240,7 @@ fun FocusActiveScreen(
                             "无障碍降级守护中（状态栏下拉限制已减弱）"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = ZenTextSecondary,
+                        color = colors.textSecondary,
                     )
                 }
             }
@@ -191,7 +256,7 @@ fun FocusActiveScreen(
                     text = DurationDialMapper.formatRemainingMillis(activeState.remainingMs),
                     fontSize = 64.sp,
                     fontWeight = FontWeight.ExtraLight,
-                    color = ZenTextBright,
+                    color = colors.textBright,
                     letterSpacing = 2.sp,
                 )
                 Spacer(modifier = Modifier.height(24.dp))
@@ -199,13 +264,13 @@ fun FocusActiveScreen(
                     text = prefs.selectedQuoteText,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Light,
-                    color = ZenTextSecondary,
+                    color = colors.textSecondary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
 
-            // 底部操作栏：氛围声 + 紧急拨号 / 退出按钮（仅轻禅显示）
+            // 底部操作栏：轻禅白名单空间入口 + 声景与倍速 + 紧急拨号 / 退出按钮（仅轻禅显示）
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -213,10 +278,47 @@ fun FocusActiveScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (!isSuperZen) {
+                    val spaceTitle = activeSpaceName?.takeIf { it.isNotBlank() } ?: "白名单空间"
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.accent.copy(alpha = 0.14f))
+                            .border(1.dp, colors.accent.copy(alpha = 0.45f), CircleShape)
+                            .clickable { showSpaceAppsSheet = true }
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = "打开白名单空间",
+                            tint = colors.accentStrong,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "$spaceTitle · 放行 ${allowedAppShortcuts.size} 个应用",
+                            color = colors.accentStrong,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val soundLabel = if (prefs.ambientEnabled) {
+                        if (abs(currentSpeed - UserPrefs.DEFAULT_SPEED) >= 0.01f) {
+                            "${currentSound.displayName} · ${String.format(Locale.US, "%.2fx", currentSpeed)}"
+                        } else {
+                            currentSound.displayName
+                        }
+                    } else {
+                        "专注声景"
+                    }
+
                     OutlinedButton(
                         onClick = { showAmbientSheet = true },
                         shape = CircleShape,
@@ -225,13 +327,13 @@ fun FocusActiveScreen(
                         Icon(
                             imageVector = Icons.Rounded.MusicNote,
                             contentDescription = null,
-                            tint = if (prefs.ambientEnabled) ZenMintStrong else ZenTextSecondary,
+                            tint = if (prefs.ambientEnabled) colors.accentStrong else colors.textSecondary,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (prefs.ambientEnabled) prefs.ambientTrack.displayName else "氛围声",
-                            color = ZenTextPrimary,
+                            text = soundLabel,
+                            color = colors.textPrimary,
                         )
                     }
 
@@ -249,11 +351,11 @@ fun FocusActiveScreen(
                         Icon(
                             imageVector = Icons.Rounded.Call,
                             contentDescription = null,
-                            tint = ZenTextSecondary,
+                            tint = colors.textSecondary,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = "紧急电话", color = ZenTextSecondary)
+                        Text(text = "紧急电话", color = colors.textSecondary)
                     }
                 }
 
@@ -261,7 +363,7 @@ fun FocusActiveScreen(
                     TextButton(onClick = { showExitConfirm = true }) {
                         Text(
                             text = "提前退出轻禅",
-                            color = ZenDanger,
+                            color = colors.danger,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -269,7 +371,7 @@ fun FocusActiveScreen(
                     Text(
                         text = "超禅模式不提供退出按钮，请安心放下手机",
                         style = MaterialTheme.typography.bodySmall,
-                        color = ZenTextSecondary.copy(alpha = 0.72f),
+                        color = colors.textSecondary.copy(alpha = 0.72f),
                     )
                 }
             }
@@ -279,23 +381,23 @@ fun FocusActiveScreen(
     if (showExitConfirm) {
         AlertDialog(
             onDismissRequest = { showExitConfirm = false },
-            containerColor = ZenSurfaceSolid,
-            title = { Text("退出本次轻禅？", color = ZenTextBright) },
-            text = { Text("提前退出后，本次专注将被记录为「未完成」。", color = ZenTextSecondary) },
+            containerColor = colors.surfaceSolid,
+            title = { Text("退出本次轻禅？", color = colors.textBright) },
+            text = { Text("提前退出后，本次专注将被记录为「未完成」。", color = colors.textSecondary) },
             confirmButton = {
                 Button(
                     onClick = {
                         showExitConfirm = false
                         onExitLightZen()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ZenDanger),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.danger),
                 ) {
-                    Text("确认退出", color = ZenOnAccent)
+                    Text("确认退出", color = colors.onAccent)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showExitConfirm = false }) {
-                    Text("继续专注", color = ZenJade)
+                    Text("继续专注", color = colors.accent)
                 }
             },
         )
@@ -304,12 +406,138 @@ fun FocusActiveScreen(
     if (showAmbientSheet) {
         AmbientSoundSheet(
             enabled = prefs.ambientEnabled,
-            selectedTrack = prefs.ambientTrack,
+            selectedTrackId = currentSound.id,
             volume = prefs.ambientVolume,
+            currentSpeed = currentSpeed,
+            speedSliderStyle = prefs.speedSliderStyle,
             onToggleEnabled = onAmbientEnabledChange,
             onSelectTrack = onAmbientTrackChange,
             onVolumeChange = onAmbientVolumeChange,
+            onSpeedChange = onAmbientSpeedChange,
             onDismiss = { showAmbientSheet = false },
         )
+    }
+
+    if (showSpaceAppsSheet && !isSuperZen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val spaceTitle = activeSpaceName?.takeIf { it.isNotBlank() } ?: "白名单空间"
+        ModalBottomSheet(
+            onDismissRequest = { showSpaceAppsSheet = false },
+            sheetState = sheetState,
+            containerColor = colors.surfaceSolid,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp),
+            ) {
+                Text(
+                    text = "$spaceTitle · 放行应用",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textBright,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "轻禅期间点击下方应用即可直接使用，其余应用将保持拦截。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+
+                if (allowedAppShortcuts.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.borderSoft, RoundedCornerShape(14.dp))
+                            .padding(vertical = 24.dp, horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "当前空间尚未添加放行应用。\n退出轻禅后可在首页「白名单空间」中勾选允许使用的应用。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        allowedAppShortcuts.chunked(4).forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                rowItems.forEach { app ->
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                showSpaceAppsSheet = false
+                                                runCatching {
+                                                    val launch = context.packageManager
+                                                        .getLaunchIntentForPackage(app.packageName)
+                                                        ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    if (launch != null) {
+                                                        context.startActivity(launch)
+                                                    }
+                                                }
+                                            }
+                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        if (app.icon != null) {
+                                            Image(
+                                                bitmap = app.icon,
+                                                contentDescription = app.label,
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(RoundedCornerShape(12.dp)),
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(colors.surfaceElevated),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Apps,
+                                                    contentDescription = null,
+                                                    tint = colors.accent,
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = app.label,
+                                            fontSize = 11.5.sp,
+                                            color = colors.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+                                repeat(4 - rowItems.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+        }
     }
 }

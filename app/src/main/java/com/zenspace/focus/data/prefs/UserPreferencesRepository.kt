@@ -12,9 +12,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.zenspace.focus.domain.model.AmbientTrack
 import com.zenspace.focus.domain.model.FocusMode
+import com.zenspace.focus.ui.components.SpeedSliderStyle
+import com.zenspace.focus.ui.theme.ZenThemeId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.Locale
 
 private val Context.zenPrefsDataStore: DataStore<Preferences> by preferencesDataStore(name = "zen_user_prefs")
 
@@ -24,10 +27,26 @@ data class UserPrefs(
     val lastSpaceId: Long? = null,
     val selectedQuoteText: String = "此刻只做一件事。",
     val ambientEnabled: Boolean = false,
-    val ambientTrack: AmbientTrack = AmbientTrack.RAIN,
+    val ambientTrackId: String = AmbientTrack.RAIN.id,
     val ambientVolume: Float = 0.65f,
+    val ambientSpeedMap: Map<String, Float> = emptyMap(),
     val nightAutoZenEnabled: Boolean = false,
-)
+    val themeId: ZenThemeId = ZenThemeId.CYAN_VALLEY,
+    val speedSliderStyle: SpeedSliderStyle = SpeedSliderStyle.WAVY,
+) {
+    val ambientTrack: AmbientTrack
+        get() = AmbientTrack.fromIdOrDefault(ambientTrackId)
+
+    fun speedForTrack(trackId: String = ambientTrackId): Float {
+        return (ambientSpeedMap[trackId] ?: 1.0f).coerceIn(MIN_SPEED, MAX_SPEED)
+    }
+
+    companion object {
+        const val MIN_SPEED = 0.50f
+        const val MAX_SPEED = 1.50f
+        const val DEFAULT_SPEED = 1.00f
+    }
+}
 
 /** 开启专注勿扰前保存的系统勿扰策略与中断过滤级别，还原成功后才清除。 */
 data class DndPolicyBackup(
@@ -63,7 +82,10 @@ class UserPreferencesRepository(context: Context) {
         val AMBIENT_ENABLED = booleanPreferencesKey("ambient_enabled")
         val AMBIENT_TRACK_ID = stringPreferencesKey("ambient_track_id")
         val AMBIENT_VOLUME = floatPreferencesKey("ambient_volume")
+        val AMBIENT_SPEED_MAP = stringPreferencesKey("ambient_speed_map")
         val NIGHT_AUTO_ZEN_ENABLED = booleanPreferencesKey("night_auto_zen_enabled")
+        val THEME_ID = stringPreferencesKey("zen_theme_id")
+        val SPEED_SLIDER_STYLE = stringPreferencesKey("speed_slider_style")
 
         val ACTIVE_SESSION_ID = longPreferencesKey("active_session_id")
         val ACTIVE_MODE = stringPreferencesKey("active_mode")
@@ -89,9 +111,12 @@ class UserPreferencesRepository(context: Context) {
             lastSpaceId = prefs[Keys.LAST_SPACE_ID],
             selectedQuoteText = prefs[Keys.SELECTED_QUOTE_TEXT] ?: "此刻只做一件事。",
             ambientEnabled = prefs[Keys.AMBIENT_ENABLED] ?: false,
-            ambientTrack = AmbientTrack.fromIdOrDefault(prefs[Keys.AMBIENT_TRACK_ID]),
+            ambientTrackId = prefs[Keys.AMBIENT_TRACK_ID]?.takeIf { it.isNotBlank() } ?: AmbientTrack.RAIN.id,
             ambientVolume = (prefs[Keys.AMBIENT_VOLUME] ?: 0.65f).coerceIn(0f, 1f),
+            ambientSpeedMap = decodeSpeedMap(prefs[Keys.AMBIENT_SPEED_MAP]),
             nightAutoZenEnabled = prefs[Keys.NIGHT_AUTO_ZEN_ENABLED] ?: false,
+            themeId = ZenThemeId.fromIdOrDefault(prefs[Keys.THEME_ID]),
+            speedSliderStyle = SpeedSliderStyle.fromIdOrDefault(prefs[Keys.SPEED_SLIDER_STYLE]),
         )
     }
 
@@ -148,12 +173,33 @@ class UserPreferencesRepository(context: Context) {
         dataStore.edit { it[Keys.AMBIENT_ENABLED] = enabled }
     }
 
+    suspend fun setAmbientTrackId(trackId: String) {
+        dataStore.edit { it[Keys.AMBIENT_TRACK_ID] = trackId }
+    }
+
     suspend fun setAmbientTrack(track: AmbientTrack) {
-        dataStore.edit { it[Keys.AMBIENT_TRACK_ID] = track.id }
+        setAmbientTrackId(track.id)
     }
 
     suspend fun setAmbientVolume(volume: Float) {
         dataStore.edit { it[Keys.AMBIENT_VOLUME] = volume.coerceIn(0f, 1f) }
+    }
+
+    suspend fun setTrackSpeed(trackId: String, speed: Float) {
+        val clamped = speed.coerceIn(UserPrefs.MIN_SPEED, UserPrefs.MAX_SPEED)
+        dataStore.edit { prefs ->
+            val map = decodeSpeedMap(prefs[Keys.AMBIENT_SPEED_MAP]).toMutableMap()
+            map[trackId] = clamped
+            prefs[Keys.AMBIENT_SPEED_MAP] = encodeSpeedMap(map)
+        }
+    }
+
+    suspend fun setThemeId(themeId: ZenThemeId) {
+        dataStore.edit { it[Keys.THEME_ID] = themeId.id }
+    }
+
+    suspend fun setSpeedSliderStyle(style: SpeedSliderStyle) {
+        dataStore.edit { it[Keys.SPEED_SLIDER_STYLE] = style.id }
     }
 
     suspend fun setNightAutoZenEnabled(enabled: Boolean) {
@@ -227,6 +273,25 @@ class UserPreferencesRepository(context: Context) {
             it.remove(Keys.ACTIVE_SPACE_ID)
             it.remove(Keys.PREVIOUS_DND_FILTER)
             it[Keys.STATUS_BAR_DISABLED] = false
+        }
+    }
+
+    private fun decodeSpeedMap(raw: String?): Map<String, Float> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val result = LinkedHashMap<String, Float>()
+        raw.split(';').forEach { entry ->
+            val idx = entry.indexOf('=')
+            if (idx <= 0 || idx >= entry.lastIndex) return@forEach
+            val key = entry.substring(0, idx)
+            val value = entry.substring(idx + 1).toFloatOrNull() ?: return@forEach
+            result[key] = value.coerceIn(UserPrefs.MIN_SPEED, UserPrefs.MAX_SPEED)
+        }
+        return result
+    }
+
+    private fun encodeSpeedMap(map: Map<String, Float>): String {
+        return map.entries.joinToString(";") { (k, v) ->
+            "$k=${String.format(Locale.US, "%.2f", v.coerceIn(UserPrefs.MIN_SPEED, UserPrefs.MAX_SPEED))}"
         }
     }
 }

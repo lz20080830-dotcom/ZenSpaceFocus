@@ -40,6 +40,7 @@ class NightAutoZenReceiver : BroadcastReceiver() {
                             badgeText = "00:25 · 夜间自动超禅提醒",
                             titleText = "5 分钟后将自动进入超禅",
                             bodyText = "00:30 将自动开启超禅并锁定至 06:00，期间不可退出或修改。\n请提前保存进度、收尾手头事务。",
+                            themeId = prefs.themeId,
                         )
                         postSilentPreFocusReminderNotification(app)
                         NightAutoZenScheduler.scheduleNextReminder(app)
