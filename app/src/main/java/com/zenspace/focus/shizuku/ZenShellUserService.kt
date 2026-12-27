@@ -1,6 +1,7 @@
 package com.zenspace.focus.shizuku
 
 import android.util.Log
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
@@ -68,31 +69,123 @@ class ZenShellUserService : IZenShellService.Stub() {
         return runCommand(arrayOf("am", "force-stop", packageName))
     }
 
+    override fun restartAccessibilityService(
+        packageName: String,
+        serviceClassName: String,
+    ): Boolean {
+        if (packageName.isBlank() ||
+            serviceClassName.isBlank() ||
+            !SAFE_NAME_REGEX.matches(packageName) ||
+            !SAFE_NAME_REGEX.matches(serviceClassName)
+        ) {
+            return false
+        }
+
+        // 兼容 Android 13–16 侧载受限设置，尽力放行（忽略返回值）
+        runCommand(arrayOf("appops", "set", packageName, "ACCESS_RESTRICTED_SETTINGS", "allow"))
+
+        val (readOk, currentRaw) = runCommandWithOutput(
+            arrayOf("settings", "get", "secure", "enabled_accessibility_services")
+        )
+        if (!readOk) {
+            Log.w(TAG, "Failed to read enabled_accessibility_services")
+            return false
+        }
+
+        val fullComponent = "$packageName/$serviceClassName"
+        val shortComponent = if (serviceClassName.startsWith("$packageName.")) {
+            "$packageName/${serviceClassName.removePrefix(packageName)}"
+        } else {
+            fullComponent
+        }
+
+        val trimmed = currentRaw.trim()
+        val others = if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) {
+            emptyList()
+        } else {
+            trimmed.split(':')
+                .map { it.trim() }
+                .filter {
+                    it.isNotEmpty() &&
+                        !it.equals("null", ignoreCase = true) &&
+                        it != fullComponent &&
+                        it != shortComponent
+                }
+                .distinct()
+        }
+
+        // 先从系统列表中移除本服务，清除 AccessibilityManagerService 的故障隔离态
+        val removedOk = if (others.isNotEmpty()) {
+            runCommand(
+                arrayOf("settings", "put", "secure", "enabled_accessibility_services", others.joinToString(":"))
+            )
+        } else {
+            runCommand(arrayOf("settings", "put", "secure", "enabled_accessibility_services", "")) ||
+                runCommand(arrayOf("settings", "delete", "secure", "enabled_accessibility_services"))
+        }
+        if (!removedOk) {
+            Log.w(TAG, "Failed to clear target service from enabled_accessibility_services")
+        }
+
+        try {
+            Thread.sleep(500L)
+        } catch (_: InterruptedException) {
+            // ignore
+        }
+
+        val updated = (others + fullComponent).joinToString(":")
+        val putOk = runCommand(
+            arrayOf("settings", "put", "secure", "enabled_accessibility_services", updated)
+        )
+        val enableOk = runCommand(arrayOf("settings", "put", "secure", "accessibility_enabled", "1"))
+        return putOk && enableOk
+    }
+
     private fun runCommand(cmd: Array<String>): Boolean {
+        return runCommandWithOutput(cmd).first
+    }
+
+    private fun runCommandWithOutput(cmd: Array<String>): Pair<Boolean, String> {
         var process: Process? = null
         return try {
             process = ProcessBuilder(*cmd)
-                .redirectErrorStream(true)
+                .redirectErrorStream(false)
                 .start()
-            // 排空输出缓冲，避免某些 ROM 输出日志导致 waitFor 死锁
-            process.inputStream.use { stream ->
+            val stdoutBytes = ByteArrayOutputStream()
+            val errThread = Thread {
+                runCatching {
+                    process.errorStream.use { err ->
+                        val buf = ByteArray(1024)
+                        while (err.read(buf) != -1) {
+                            // discard stderr to avoid deadlock
+                        }
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            process.inputStream.use { out ->
                 val buf = ByteArray(1024)
-                while (stream.read(buf) != -1) {
-                    // discard output
+                while (true) {
+                    val read = out.read(buf)
+                    if (read == -1) break
+                    stdoutBytes.write(buf, 0, read)
                 }
             }
             val finished = process.waitFor(3, TimeUnit.SECONDS)
+            errThread.join(300L)
             if (!finished) {
                 process.destroyForcibly()
                 Log.w(TAG, "Command timed out: ${cmd.joinToString(" ")}")
-                false
+                false to ""
             } else {
-                process.exitValue() == 0
+                (process.exitValue() == 0) to stdoutBytes.toString(Charsets.UTF_8.name())
             }
         } catch (e: Throwable) {
             process?.destroyForcibly()
             Log.w(TAG, "Command failed: ${cmd.joinToString(" ")}", e)
-            false
+            false to ""
         }
     }
 
@@ -101,5 +194,6 @@ class ZenShellUserService : IZenShellService.Stub() {
         private const val STRATEGY_NONE = 0
         private const val STRATEGY_DISABLE_FOR_SETUP = 1
         private const val STRATEGY_SEND_DISABLE_FLAG = 2
+        private val SAFE_NAME_REGEX = Regex("^[a-zA-Z0-9._]+$")
     }
 }

@@ -18,6 +18,7 @@ import com.zenspace.focus.service.FocusAccessibilityService
 import com.zenspace.focus.service.FocusForegroundService
 import com.zenspace.focus.service.FocusRuntimeState
 import com.zenspace.focus.service.NightAutoZenScheduler
+import com.zenspace.focus.shizuku.AccessibilityRepairResult
 import com.zenspace.focus.shizuku.ShizukuStatus
 import com.zenspace.focus.ui.components.SpeedSliderStyle
 import com.zenspace.focus.ui.theme.ZenThemeId
@@ -86,6 +87,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _appsLoading = MutableStateFlow(false)
     val appsLoading: StateFlow<Boolean> = _appsLoading.asStateFlow()
 
+    private val _isRepairingAccessibility = MutableStateFlow(false)
+    val isRepairingAccessibility: StateFlow<Boolean> = _isRepairingAccessibility.asStateFlow()
+
     init {
         viewModelScope.launch {
             FocusAccessibilityService.serviceBoundFlow.collect {
@@ -97,6 +101,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshPermissions() {
         _permissionStatus.value = PermissionHelper.checkAll(app)
         shizukuController.refreshStatus()
+    }
+
+    fun repairAccessibilityViaShizuku(onResult: (AccessibilityRepairResult) -> Unit) {
+        if (_isRepairingAccessibility.value) return
+        viewModelScope.launch {
+            _isRepairingAccessibility.value = true
+            val result = try {
+                shizukuController.repairAccessibilityService()
+            } finally {
+                refreshPermissions()
+                _isRepairingAccessibility.value = false
+            }
+            onResult(result)
+        }
     }
 
     fun selectMode(mode: FocusMode) {
@@ -198,18 +216,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startFocusSession() {
-        val prefs = userPrefs.value
-        val spaceId = if (prefs.lastMode == FocusMode.LIGHT_ZEN) {
-            prefs.lastSpaceId ?: whitelistSpaces.value.firstOrNull()?.id
-        } else {
-            null
+        viewModelScope.launch {
+            if (!FocusAccessibilityService.isServiceBound.get() &&
+                shizukuController.refreshStatus() == ShizukuStatus.READY
+            ) {
+                runCatching {
+                    shizukuController.repairAccessibilityService()
+                }
+                refreshPermissions()
+            }
+            val prefs = userPrefs.value
+            val spaceId = if (prefs.lastMode == FocusMode.LIGHT_ZEN) {
+                prefs.lastSpaceId ?: whitelistSpaces.value.firstOrNull()?.id
+            } else {
+                null
+            }
+            FocusForegroundService.startFocus(
+                context = app,
+                mode = prefs.lastMode,
+                durationMinutes = prefs.lastDurationMinutes,
+                spaceId = spaceId,
+            )
         }
-        FocusForegroundService.startFocus(
-            context = app,
-            mode = prefs.lastMode,
-            durationMinutes = prefs.lastDurationMinutes,
-            spaceId = spaceId,
-        )
     }
 
     fun stopLightZen() {

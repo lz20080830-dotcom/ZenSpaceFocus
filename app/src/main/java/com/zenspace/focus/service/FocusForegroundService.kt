@@ -23,6 +23,8 @@ import com.zenspace.focus.data.prefs.ActiveSessionSnapshot
 import com.zenspace.focus.domain.model.DurationDialMapper
 import com.zenspace.focus.domain.model.FocusMode
 import com.zenspace.focus.domain.model.SoundLibrary
+import com.zenspace.focus.shizuku.AccessibilityRepairResult
+import com.zenspace.focus.shizuku.ShizukuStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,6 +57,8 @@ class FocusForegroundService : Service() {
     private lateinit var overlayManager: SuperZenOverlayManager
 
     private var lastAccessibilityAlertElapsedMs: Long = 0L
+    private var lastAccessibilityAutoRepairElapsedMs: Long = 0L
+    private val isAutoRepairingAccessibility = AtomicBoolean(false)
     private var accessibilityWasDown: Boolean = false
 
     private val app: ZenFocusApp
@@ -277,6 +281,39 @@ class FocusForegroundService : Service() {
 
         accessibilityWasDown = true
         val elapsed = SystemClock.elapsedRealtime()
+        val shizukuReady = app.shizukuController.refreshStatus() == ShizukuStatus.READY
+        if (shizukuReady && elapsed - lastAccessibilityAutoRepairElapsedMs >= 30_000L) {
+            if (isAutoRepairingAccessibility.compareAndSet(false, true)) {
+                lastAccessibilityAutoRepairElapsedMs = elapsed
+                serviceScope.launch {
+                    try {
+                        val result = app.shizukuController.repairAccessibilityService()
+                        if (result == AccessibilityRepairResult.REPAIRED ||
+                            result == AccessibilityRepairResult.ALREADY_BOUND
+                        ) {
+                            accessibilityWasDown = false
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                            nm?.cancel(ALERT_NOTIFICATION_ID)
+                        } else {
+                            triggerAccessibilityLostAlertThrottled()
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Auto accessibility repair failed", t)
+                        triggerAccessibilityLostAlertThrottled()
+                    } finally {
+                        isAutoRepairingAccessibility.set(false)
+                    }
+                }
+            }
+            return
+        }
+        if (isAutoRepairingAccessibility.get()) return
+
+        triggerAccessibilityLostAlertThrottled()
+    }
+
+    private fun triggerAccessibilityLostAlertThrottled() {
+        val elapsed = SystemClock.elapsedRealtime()
         if (elapsed - lastAccessibilityAlertElapsedMs < 60_000L) return
         lastAccessibilityAlertElapsedMs = elapsed
 
@@ -409,14 +446,33 @@ class FocusForegroundService : Service() {
 
     private fun startForegroundSafe(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
+            try {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
+            } catch (e: Throwable) {
+                Log.w(TAG, "startForeground with MEDIA_PLAYBACK failed, falling back to SPECIAL_USE", e)
+                try {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                    )
+                } catch (fallbackError: Throwable) {
+                    Log.e(TAG, "startForeground fallback failed, stopping service safely", fallbackError)
+                    stopSelf()
+                }
+            }
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            try {
+                startForeground(NOTIFICATION_ID, notification)
+            } catch (e: Throwable) {
+                Log.e(TAG, "startForeground failed, stopping service safely", e)
+                stopSelf()
+            }
         }
     }
 
@@ -521,7 +577,8 @@ class FocusForegroundService : Service() {
                 putExtra(EXTRA_DURATION_MIN, durationMinutes)
                 if (spaceId != null) putExtra(EXTRA_SPACE_ID, spaceId)
             }
-            context.startForegroundService(intent)
+            runCatching { context.startForegroundService(intent) }
+                .onFailure { Log.w(TAG, "startFocus failed", it) }
         }
 
         fun startFocusUntil(
@@ -536,21 +593,24 @@ class FocusForegroundService : Service() {
                 putExtra(EXTRA_END_TIMESTAMP_MS, endTimestampMs)
                 if (spaceId != null) putExtra(EXTRA_SPACE_ID, spaceId)
             }
-            context.startForegroundService(intent)
+            runCatching { context.startForegroundService(intent) }
+                .onFailure { Log.w(TAG, "startFocusUntil failed", it) }
         }
 
         fun restoreFocus(context: Context) {
             val intent = Intent(context, FocusForegroundService::class.java).apply {
                 action = ACTION_RESTORE
             }
-            context.startForegroundService(intent)
+            runCatching { context.startForegroundService(intent) }
+                .onFailure { Log.w(TAG, "restoreFocus failed", it) }
         }
 
         fun stopLightZen(context: Context) {
             val intent = Intent(context, FocusForegroundService::class.java).apply {
                 action = ACTION_STOP_LIGHT_ZEN
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
+                .onFailure { Log.w(TAG, "stopLightZen failed", it) }
         }
     }
 }

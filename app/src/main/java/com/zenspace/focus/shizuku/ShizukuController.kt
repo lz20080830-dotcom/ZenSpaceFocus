@@ -7,8 +7,10 @@ import android.content.pm.PackageManager
 import android.os.IBinder
 import android.util.Log
 import com.zenspace.focus.BuildConfig
+import com.zenspace.focus.service.FocusAccessibilityService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +27,14 @@ enum class ShizukuStatus(val label: String, val detail: String) {
     READY("Shizuku 已就绪", "超禅模式将启用状态栏下拉禁用与增强拦截"),
 }
 
+enum class AccessibilityRepairResult {
+    ALREADY_BOUND,
+    REPAIRED,
+    SHIZUKU_NOT_READY,
+    COMMAND_FAILED,
+    NOT_BOUND_AFTER_RESTART,
+}
+
 class ShizukuController(private val context: Context) {
 
     private val _status = MutableStateFlow(ShizukuStatus.NOT_INSTALLED)
@@ -36,6 +46,7 @@ class ShizukuController(private val context: Context) {
     @Volatile
     private var pendingBind: CompletableDeferred<IZenShellService?>? = null
     private val bindMutex = Mutex()
+    private val repairMutex = Mutex()
 
     private val userServiceArgs: Shizuku.UserServiceArgs by lazy {
         Shizuku.UserServiceArgs(
@@ -166,6 +177,45 @@ class ShizukuController(private val context: Context) {
     suspend fun forceStopPackage(packageName: String): Boolean = withContext(Dispatchers.IO) {
         val svc = getOrBindService() ?: return@withContext false
         runCatching { svc.forceStopPackage(packageName) }.getOrDefault(false)
+    }
+
+    suspend fun repairAccessibilityService(): AccessibilityRepairResult = withContext(Dispatchers.IO) {
+        repairMutex.withLock {
+            if (FocusAccessibilityService.isServiceBound.get()) {
+                return@withLock AccessibilityRepairResult.ALREADY_BOUND
+            }
+            if (refreshStatus() != ShizukuStatus.READY) {
+                return@withLock AccessibilityRepairResult.SHIZUKU_NOT_READY
+            }
+            val svc = getOrBindService() ?: return@withLock AccessibilityRepairResult.SHIZUKU_NOT_READY
+            val restarted = withTimeoutOrNull(8000L) {
+                runCatching {
+                    svc.restartAccessibilityService(
+                        context.packageName,
+                        FocusAccessibilityService::class.java.name,
+                    )
+                }.onFailure {
+                    Log.w(TAG, "restartAccessibilityService IPC failed", it)
+                }.getOrDefault(false)
+            } ?: false
+            if (!restarted) {
+                return@withLock AccessibilityRepairResult.COMMAND_FAILED
+            }
+
+            var waitedMs = 0L
+            while (waitedMs < 2500L) {
+                if (FocusAccessibilityService.isServiceBound.get()) {
+                    return@withLock AccessibilityRepairResult.REPAIRED
+                }
+                delay(150L)
+                waitedMs += 150L
+            }
+            if (FocusAccessibilityService.isServiceBound.get()) {
+                AccessibilityRepairResult.REPAIRED
+            } else {
+                AccessibilityRepairResult.NOT_BOUND_AFTER_RESTART
+            }
+        }
     }
 
     fun unbindSafely() {

@@ -107,6 +107,8 @@ object PermissionHelper {
         }
     }
 
+    fun isAccessibilitySettingOn(context: Context): Boolean = isAccessibilityListedInSettings(context)
+
     private fun isAccessibilityListedInSettings(context: Context): Boolean {
         val expectedComponent = ComponentName(context, FocusAccessibilityService::class.java)
         val settingValue = Settings.Secure.getString(

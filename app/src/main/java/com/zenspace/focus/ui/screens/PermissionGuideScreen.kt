@@ -25,35 +25,45 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.zenspace.focus.shizuku.AccessibilityRepairResult
 import com.zenspace.focus.shizuku.ShizukuStatus
 import com.zenspace.focus.ui.theme.ZenTheme
 import com.zenspace.focus.util.CapabilityHealth
 import com.zenspace.focus.util.DeviceAdminHelper
 import com.zenspace.focus.util.PermissionHelper
 import com.zenspace.focus.util.PermissionStatus
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PermissionGuideScreen(
     permissionStatus: PermissionStatus,
     shizukuStatus: ShizukuStatus,
+    isRepairingAccessibility: Boolean,
     onRequestShizukuPermission: () -> Unit,
+    onRepairAccessibilityViaShizuku: ((AccessibilityRepairResult) -> Unit) -> Unit,
     onRefresh: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val colors = ZenTheme.colors
     val colorScheme = MaterialTheme.colorScheme
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { onRefresh() },
@@ -63,6 +73,7 @@ fun PermissionGuideScreen(
 
     Scaffold(
         containerColor = colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("权限引导与 vivo 适配") },
@@ -120,25 +131,103 @@ fun PermissionGuideScreen(
                 )
             }
 
-            PermissionRowCard(
-                title = "1. 无障碍服务（必需）",
-                description = when (a11yHealth) {
-                    CapabilityHealth.REVOKED ->
-                        "疑似掉线（系统开关仍开但服务未绑定）：vivo 后台回收后常见，请点右侧进入无障碍，先关闭再重新开启。"
-                    CapabilityHealth.READY ->
-                        "服务进程已实时绑定。若专注期间被系统回收，前台服务将发出声音与通知告警。"
-                    else ->
-                        "用于监听前台应用切换并拦回专注界面。若专注期间被系统自动关闭，前台服务将发出声音与通知告警。"
-                },
-                granted = a11yHealth == CapabilityHealth.READY,
-                warning = a11yHealth == CapabilityHealth.REVOKED,
-                actionLabel = when (a11yHealth) {
-                    CapabilityHealth.READY -> "已绑定"
-                    CapabilityHealth.REVOKED -> "疑似掉线·重开"
-                    else -> "去开启"
-                },
-                onClick = { PermissionHelper.openAccessibilitySettings(context) },
-            )
+            val canRepairViaShizuku = a11yHealth != CapabilityHealth.READY && shizukuStatus == ShizukuStatus.READY
+            if (canRepairViaShizuku) {
+                val warning = a11yHealth == CapabilityHealth.REVOKED
+                val borderColor = if (warning) colorScheme.error.copy(alpha = 0.65f) else colorScheme.outline
+                val primaryActionColor = if (warning) colorScheme.error else colorScheme.primary
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.surface)
+                        .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                ) {
+                    Text(
+                        text = "1. 无障碍服务（必需）",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (a11yHealth == CapabilityHealth.REVOKED) {
+                            "检测到系统开关仍开但服务未绑定（可能出现「此服务出现故障」）：可直接点下方「Shizuku 一键修复」自动重置拉活，或手动进系统设置先关再开。"
+                        } else {
+                            "Shizuku 已就绪：可直接点下方「Shizuku 一键开启」自动授权并绑定，也可手动前往系统无障碍设置开启。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            enabled = !isRepairingAccessibility,
+                            onClick = {
+                                onRepairAccessibilityViaShizuku { result ->
+                                    scope.launch {
+                                        val msg = when (result) {
+                                            AccessibilityRepairResult.REPAIRED ->
+                                                "已通过 Shizuku 修复并重新绑定无障碍服务"
+                                            AccessibilityRepairResult.ALREADY_BOUND ->
+                                                "无障碍服务当前已正常绑定"
+                                            AccessibilityRepairResult.SHIZUKU_NOT_READY ->
+                                                "Shizuku 当前未就绪，请先启动并授权"
+                                            AccessibilityRepairResult.COMMAND_FAILED ->
+                                                "Shizuku 重启命令执行失败，请尝试手动关/开无障碍"
+                                            AccessibilityRepairResult.NOT_BOUND_AFTER_RESTART ->
+                                                "已重置开关但系统尚未完成绑定，请稍候或手动开关一次"
+                                        }
+                                        snackbarHostState.showSnackbar(msg)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = when {
+                                    isRepairingAccessibility -> "修复中…"
+                                    a11yHealth == CapabilityHealth.REVOKED -> "Shizuku 一键修复"
+                                    else -> "Shizuku 一键开启"
+                                },
+                                color = primaryActionColor,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { PermissionHelper.openAccessibilitySettings(context) },
+                        ) {
+                            Text(
+                                text = "系统无障碍设置",
+                                color = colorScheme.tertiary,
+                            )
+                        }
+                    }
+                }
+            } else {
+                PermissionRowCard(
+                    title = "1. 无障碍服务（必需）",
+                    description = when (a11yHealth) {
+                        CapabilityHealth.REVOKED ->
+                            "疑似掉线（系统开关仍开但服务未绑定）：vivo 后台回收后常见，请点右侧进入无障碍，先关闭再重新开启。"
+                        CapabilityHealth.READY ->
+                            "服务进程已实时绑定。若专注期间被系统回收，前台服务将发出声音与通知告警。"
+                        else ->
+                            "用于监听前台应用切换并拦回专注界面。若专注期间被系统自动关闭，前台服务将发出声音与通知告警。"
+                    },
+                    granted = a11yHealth == CapabilityHealth.READY,
+                    warning = a11yHealth == CapabilityHealth.REVOKED,
+                    actionLabel = when (a11yHealth) {
+                        CapabilityHealth.READY -> "已绑定"
+                        CapabilityHealth.REVOKED -> "疑似掉线·重开"
+                        else -> "去开启"
+                    },
+                    onClick = { PermissionHelper.openAccessibilitySettings(context) },
+                )
+            }
 
             PermissionRowCard(
                 title = "2. Shizuku 增强授权（推荐 · 超禅强锁）",
@@ -232,7 +321,8 @@ fun PermissionGuideScreen(
                     text = "• 应用管理 -> 禅静空间 -> 权限 -> 开启「自启动」与「关联启动」\n" +
                         "• 电池 -> 后台耗电管理 -> 禅静空间 -> 设为「允许后台高耗电」\n" +
                         "• 在系统最近任务界面下拉/长按「禅静空间」卡片 -> 点击「锁定」\n" +
-                        "• Android 15/16 侧载安装若提示「受限制的设置」，请先在「应用详情右上角」点击「允许受限制的设置」，再开启无障碍服务",
+                        "• Android 15/16 侧载安装若提示「受限制的设置」，请先在「应用详情右上角」点击「允许受限制的设置」，再开启无障碍服务\n" +
+                        "• 若应用详情页「强行停止」置灰，属于已激活设备管理器的正常现象，直接关/开无障碍开关或用 Shizuku 一键修复即可",
                     style = MaterialTheme.typography.bodySmall,
                     color = colorScheme.onSurfaceVariant,
                 )

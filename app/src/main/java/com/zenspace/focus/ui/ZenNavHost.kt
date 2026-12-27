@@ -55,6 +55,7 @@ fun ZenNavHost(viewModel: MainViewModel) {
     val shizukuStatus by viewModel.shizukuStatus.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val appsLoading by viewModel.appsLoading.collectAsStateWithLifecycle()
+    val isRepairingAccessibility by viewModel.isRepairingAccessibility.collectAsStateWithLifecycle()
 
     // 每次回到前台刷新权限与 Shizuku 状态（适配 vivo 自动关闭无障碍的检测）
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -157,6 +158,7 @@ fun ZenNavHost(viewModel: MainViewModel) {
                     SettingsScreen(
                         permissionStatus = permissionStatus,
                         shizukuStatus = shizukuStatus,
+                        isRepairingAccessibility = isRepairingAccessibility,
                         nightAutoZenEnabled = prefs.nightAutoZenEnabled,
                         currentTheme = prefs.themeId,
                         currentSpeedSliderStyle = prefs.speedSliderStyle,
@@ -166,6 +168,7 @@ fun ZenNavHost(viewModel: MainViewModel) {
                         onOpenPermissions = { navController.navigate(Routes.PERMISSIONS) },
                         onOpenSpaces = { navController.navigate(Routes.SPACES) },
                         onOpenQuotes = { navController.navigate(Routes.QUOTES) },
+                        onRepairAccessibilityViaShizuku = viewModel::repairAccessibilityViaShizuku,
                         onManualSafetyReset = viewModel::runManualSafetyReset,
                         onBack = { navController.popBackStack() },
                     )
@@ -225,7 +228,9 @@ fun ZenNavHost(viewModel: MainViewModel) {
                     PermissionGuideScreen(
                         permissionStatus = permissionStatus,
                         shizukuStatus = shizukuStatus,
+                        isRepairingAccessibility = isRepairingAccessibility,
                         onRequestShizukuPermission = { viewModel.shizukuController.requestPermission() },
+                        onRepairAccessibilityViaShizuku = viewModel::repairAccessibilityViaShizuku,
                         onRefresh = viewModel::refreshPermissions,
                         onBack = { navController.popBackStack() },
                     )

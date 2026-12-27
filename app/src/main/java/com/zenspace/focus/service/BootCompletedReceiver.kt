@@ -3,7 +3,9 @@ package com.zenspace.focus.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.zenspace.focus.ZenFocusApp
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -23,7 +25,10 @@ class BootCompletedReceiver : BroadcastReceiver() {
             return
         }
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        val exceptionHandler = CoroutineExceptionHandler { _, t ->
+            Log.e(TAG, "Unhandled error in BootCompletedReceiver", t)
+        }
+        CoroutineScope(Dispatchers.IO + exceptionHandler).launch {
             try {
                 val app = context.applicationContext as? ZenFocusApp ?: return@launch
                 if (app.repository.prefs.isNightAutoZenEnabledOnce()) {
@@ -41,9 +46,15 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 } else {
                     app.recoveryManager.recoverExpiredOrOrphanedLocks()
                 }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Error handling $action", t)
             } finally {
                 pendingResult.finish()
             }
         }
+    }
+
+    companion object {
+        private const val TAG = "BootCompletedReceiver"
     }
 }

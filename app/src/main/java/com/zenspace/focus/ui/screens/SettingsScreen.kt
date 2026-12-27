@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.zenspace.focus.BuildConfig
 import com.zenspace.focus.domain.model.SoundLibrary
 import com.zenspace.focus.service.NightAutoZenScheduler
+import com.zenspace.focus.shizuku.AccessibilityRepairResult
 import com.zenspace.focus.shizuku.ShizukuStatus
 import com.zenspace.focus.ui.components.SpeedSliderStyle
 import com.zenspace.focus.ui.theme.ZenTheme
@@ -66,6 +67,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     permissionStatus: PermissionStatus,
     shizukuStatus: ShizukuStatus,
+    isRepairingAccessibility: Boolean,
     nightAutoZenEnabled: Boolean,
     currentTheme: ZenThemeId,
     currentSpeedSliderStyle: SpeedSliderStyle,
@@ -75,6 +77,7 @@ fun SettingsScreen(
     onOpenPermissions: () -> Unit,
     onOpenSpaces: () -> Unit,
     onOpenQuotes: () -> Unit,
+    onRepairAccessibilityViaShizuku: ((AccessibilityRepairResult) -> Unit) -> Unit,
     onManualSafetyReset: ((Boolean) -> Unit) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -177,6 +180,34 @@ fun SettingsScreen(
                 title = "专注文案库",
                 subtitle = "管理内置 10 句与自定义专注文案",
                 onClick = onOpenQuotes,
+            )
+            SettingsItemCard(
+                title = "无障碍一键修复（Shizuku）",
+                subtitle = if (isRepairingAccessibility) {
+                    "正在通过 Shizuku 重置并重新绑定无障碍服务…"
+                } else {
+                    "当无障碍提示「此服务出现故障」或疑似掉线时，自动清除故障态并重拉"
+                },
+                onClick = {
+                    if (isRepairingAccessibility) return@SettingsItemCard
+                    onRepairAccessibilityViaShizuku { result ->
+                        scope.launch {
+                            val msg = when (result) {
+                                AccessibilityRepairResult.REPAIRED ->
+                                    "已通过 Shizuku 修复并重新绑定无障碍服务"
+                                AccessibilityRepairResult.ALREADY_BOUND ->
+                                    "无障碍服务当前已正常绑定"
+                                AccessibilityRepairResult.SHIZUKU_NOT_READY ->
+                                    "Shizuku 当前未就绪，请先启动并授权"
+                                AccessibilityRepairResult.COMMAND_FAILED ->
+                                    "Shizuku 重启命令执行失败，请尝试手动关/开无障碍"
+                                AccessibilityRepairResult.NOT_BOUND_AFTER_RESTART ->
+                                    "已重置开关但系统尚未完成绑定，请稍候或手动开关一次"
+                            }
+                            snackbarHostState.showSnackbar(msg)
+                        }
+                    }
+                },
             )
             SettingsItemCard(
                 title = "状态栏安全复位（兜底）",

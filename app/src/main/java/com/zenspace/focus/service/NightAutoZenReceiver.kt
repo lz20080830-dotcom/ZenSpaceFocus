@@ -6,11 +6,13 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.zenspace.focus.MainActivity
 import com.zenspace.focus.R
 import com.zenspace.focus.ZenFocusApp
 import com.zenspace.focus.domain.model.FocusMode
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -24,7 +26,10 @@ class NightAutoZenReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        val exceptionHandler = CoroutineExceptionHandler { _, t ->
+            Log.e(TAG, "Unhandled error in NightAutoZenReceiver", t)
+        }
+        CoroutineScope(Dispatchers.IO + exceptionHandler).launch {
             try {
                 val app = context.applicationContext as? ZenFocusApp ?: return@launch
                 val prefs = app.repository.prefs.userPrefsFlow.first()
@@ -76,6 +81,8 @@ class NightAutoZenReceiver : BroadcastReceiver() {
                         NightAutoZenScheduler.scheduleNextStart(app)
                     }
                 }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Error handling $action", t)
             } finally {
                 pendingResult.finish()
             }
@@ -123,6 +130,7 @@ class NightAutoZenReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val TAG = "NightAutoZenReceiver"
         private const val REMINDER_CHANNEL_ID = "zen_night_reminder_silent_v2"
         private const val REMINDER_NOTIFICATION_ID = 2027
     }

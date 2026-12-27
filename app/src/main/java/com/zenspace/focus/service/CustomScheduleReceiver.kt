@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.zenspace.focus.MainActivity
 import com.zenspace.focus.R
@@ -13,6 +14,7 @@ import com.zenspace.focus.ZenFocusApp
 import com.zenspace.focus.data.local.entity.ScheduledFocusEntity
 import com.zenspace.focus.domain.model.FocusMode
 import com.zenspace.focus.ui.theme.ZenThemeId
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -29,7 +31,10 @@ class CustomScheduleReceiver : BroadcastReceiver() {
         if (ruleId <= 0L) return
 
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        val exceptionHandler = CoroutineExceptionHandler { _, t ->
+            Log.e(TAG, "Unhandled error in CustomScheduleReceiver", t)
+        }
+        CoroutineScope(Dispatchers.IO + exceptionHandler).launch {
             try {
                 val app = context.applicationContext as? ZenFocusApp ?: return@launch
                 val rule = app.repository.getScheduleByIdOnce(ruleId) ?: run {
@@ -79,6 +84,8 @@ class CustomScheduleReceiver : BroadcastReceiver() {
                         CustomScheduleManager.scheduleNextStartAfterTrigger(app, rule)
                     }
                 }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Error handling $action for ruleId=$ruleId", t)
             } finally {
                 pendingResult.finish()
             }
@@ -150,6 +157,7 @@ class CustomScheduleReceiver : BroadcastReceiver() {
     private fun notificationIdFor(ruleId: Long): Int = 2100 + (ruleId % 900L).toInt()
 
     companion object {
+        private const val TAG = "CustomScheduleReceiver"
         private const val CHANNEL_ID = "zen_custom_schedule_silent_v1"
     }
 }
