@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import com.zenspace.focus.MainActivity
 import com.zenspace.focus.ZenFocusApp
 import com.zenspace.focus.domain.model.FocusMode
@@ -64,9 +65,23 @@ class FocusAccessibilityService : AccessibilityService() {
             }
             if (System.currentTimeMillis() >= state.endTimestampMs) return
 
+            val defaultImePkg = SystemPackages.getDefaultImePackage(this)
+            val eventWindowId = event.windowId
+            val isImeWindowType = runCatching {
+                windows?.any { it.id == eventWindowId && it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } == true
+            }.getOrDefault(false)
+
             when (state.mode) {
                 FocusMode.SUPER_ZEN -> {
-                    if (SystemPackages.isAllowedInSuperZen(pkg, packageName, cls)) {
+                    if (SystemPackages.isAllowedInSuperZen(
+                            context = this,
+                            packageName = pkg,
+                            ownPackageName = packageName,
+                            className = cls,
+                            isInputMethodWindowType = isImeWindowType,
+                            defaultImePackage = defaultImePkg,
+                        )
+                    ) {
                         if (pkg == packageName) consecutiveEscapeCount = 0
                         return
                     }
@@ -75,7 +90,7 @@ class FocusAccessibilityService : AccessibilityService() {
                         scope.launch {
                             (application as? ZenFocusApp)?.shizukuController?.collapseStatusBar()
                         }
-                    } else if (state.shizukuLockActive && isSafeToForceStopUserApp(pkg)) {
+                    } else if (state.shizukuLockActive && isSafeToForceStopUserApp(pkg, defaultImePkg)) {
                         scope.launch {
                             (application as? ZenFocusApp)?.shizukuController?.forceStopPackage(pkg)
                         }
@@ -97,7 +112,15 @@ class FocusAccessibilityService : AccessibilityService() {
                     }
                 }
                 FocusMode.LIGHT_ZEN -> {
-                    if (SystemPackages.isAllowedInLightZen(pkg, packageName, state.allowedPackages)) return
+                    if (SystemPackages.isAllowedInLightZen(
+                            packageName = pkg,
+                            ownPackageName = packageName,
+                            userWhitelist = state.allowedPackages,
+                            defaultImePackage = defaultImePkg,
+                        )
+                    ) {
+                        return
+                    }
                     bringFocusToFrontThrottled()
                 }
             }
@@ -135,7 +158,10 @@ class FocusAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun isSafeToForceStopUserApp(pkg: String): Boolean {
+    private fun isSafeToForceStopUserApp(pkg: String, defaultImePkg: String?): Boolean {
+        if (defaultImePkg != null && pkg == defaultImePkg) {
+            return false
+        }
         val lower = pkg.lowercase()
         if (lower.contains("launcher") ||
             lower.contains("systemui") ||

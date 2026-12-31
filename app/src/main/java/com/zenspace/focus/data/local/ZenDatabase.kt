@@ -24,7 +24,7 @@ import com.zenspace.focus.data.local.entity.WhitelistSpaceEntity
         QuoteEntity::class,
         ScheduledFocusEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class ZenDatabase : RoomDatabase() {
@@ -70,13 +70,21 @@ abstract class ZenDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `focus_sessions` ADD COLUMN `note_summary` TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun create(context: Context): ZenDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 ZenDatabase::class.java,
                 "zen_focus.db",
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
         }
     }

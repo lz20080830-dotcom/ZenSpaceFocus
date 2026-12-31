@@ -88,10 +88,11 @@ class FocusForegroundService : Service() {
                 val mode = FocusMode.fromNameOrDefault(intent.getStringExtra(EXTRA_MODE))
                 val endTs = intent.getLongExtra(EXTRA_END_TIMESTAMP_MS, 0L)
                 val spaceId = intent.getLongExtra(EXTRA_SPACE_ID, -1L).takeIf { it > 0L }
+                val isNightAutoZen = intent.getBooleanExtra(EXTRA_IS_NIGHT_AUTO_ZEN, false)
                 val remaining = (endTs - System.currentTimeMillis()).coerceAtLeast(60_000L)
                 startForegroundSafe(buildNotification("${mode.displayName}进行中", remaining))
                 serviceScope.launch {
-                    beginNewSessionUntil(mode, endTs, spaceId)
+                    beginNewSessionUntil(mode, endTs, spaceId, isNightAutoZen)
                 }
             }
             ACTION_RESTORE -> {
@@ -141,7 +142,12 @@ class FocusForegroundService : Service() {
         activateSessionRuntime(snapshot)
     }
 
-    private suspend fun beginNewSessionUntil(mode: FocusMode, endTimestampMs: Long, spaceId: Long?) {
+    private suspend fun beginNewSessionUntil(
+        mode: FocusMode,
+        endTimestampMs: Long,
+        spaceId: Long?,
+        isNightAutoZen: Boolean = false,
+    ) {
         val existing = app.repository.prefs.getActiveSessionOnce()
         if (existing != null && !existing.isExpired()) {
             if (existing.mode == FocusMode.SUPER_ZEN && (mode != FocusMode.SUPER_ZEN || existing.endTimestampMs >= endTimestampMs)) {
@@ -167,6 +173,7 @@ class FocusForegroundService : Service() {
             endTimestampMs = endTimestampMs,
             spaceId = spaceId,
             previousDndFilter = previousDnd,
+            isNightAutoZen = isNightAutoZen,
         )
         activateSessionRuntime(snapshot)
     }
@@ -216,6 +223,7 @@ class FocusForegroundService : Service() {
                 plannedDurationMin = snapshot.plannedDurationMin,
                 spaceId = snapshot.spaceId,
                 allowedPackages = allowedPackages,
+                activeResources = snapshot.activeResources,
                 shizukuLockActive = shizukuLocked,
                 fallbackOverlayActive = overlayActive,
             )
@@ -564,6 +572,7 @@ class FocusForegroundService : Service() {
         const val EXTRA_DURATION_MIN = "extra_duration_min"
         const val EXTRA_END_TIMESTAMP_MS = "extra_end_timestamp_ms"
         const val EXTRA_SPACE_ID = "extra_space_id"
+        const val EXTRA_IS_NIGHT_AUTO_ZEN = "extra_is_night_auto_zen"
 
         fun startFocus(
             context: Context,
@@ -586,12 +595,14 @@ class FocusForegroundService : Service() {
             mode: FocusMode,
             endTimestampMs: Long,
             spaceId: Long?,
+            isNightAutoZen: Boolean = false,
         ) {
             val intent = Intent(context, FocusForegroundService::class.java).apply {
                 action = ACTION_START_UNTIL
                 putExtra(EXTRA_MODE, mode.name)
                 putExtra(EXTRA_END_TIMESTAMP_MS, endTimestampMs)
                 if (spaceId != null) putExtra(EXTRA_SPACE_ID, spaceId)
+                putExtra(EXTRA_IS_NIGHT_AUTO_ZEN, isNightAutoZen)
             }
             runCatching { context.startForegroundService(intent) }
                 .onFailure { Log.w(TAG, "startFocusUntil failed", it) }

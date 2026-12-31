@@ -1,6 +1,7 @@
 package com.zenspace.focus.service
 
 import com.zenspace.focus.domain.model.FocusMode
+import com.zenspace.focus.domain.model.VaultResourceItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +15,7 @@ data class ActiveFocusUiState(
     val plannedDurationMin: Int = 25,
     val spaceId: Long? = null,
     val allowedPackages: Set<String> = emptySet(),
+    val activeResources: List<VaultResourceItem> = emptyList(),
     val shizukuLockActive: Boolean = false,
     val fallbackOverlayActive: Boolean = false,
 )

@@ -68,6 +68,7 @@ class NightAutoZenReceiver : BroadcastReceiver() {
                                 mode = FocusMode.SUPER_ZEN,
                                 endTimestampMs = targetEndMs,
                                 spaceId = null,
+                                isNightAutoZen = true,
                             )
                             val launchIntent = Intent(app, MainActivity::class.java).apply {
                                 addFlags(

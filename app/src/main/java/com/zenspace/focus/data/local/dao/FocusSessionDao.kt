@@ -14,11 +14,21 @@ interface FocusSessionDao {
     @Query(
         """
         UPDATE focus_sessions
-        SET actual_end_time_ms = :actualEndTimeMs, is_completed = :isCompleted
+        SET actual_end_time_ms = :actualEndTimeMs,
+            is_completed = :isCompleted,
+            note_summary = :noteSummary
         WHERE id = :sessionId
         """
     )
-    suspend fun finishSession(sessionId: Long, actualEndTimeMs: Long, isCompleted: Boolean)
+    suspend fun finishSession(
+        sessionId: Long,
+        actualEndTimeMs: Long,
+        isCompleted: Boolean,
+        noteSummary: String,
+    )
+
+    @Query("UPDATE focus_sessions SET note_summary = '' WHERE id = :sessionId")
+    suspend fun clearNoteSummary(sessionId: Long)
 
     @Query("SELECT * FROM focus_sessions ORDER BY start_time_ms DESC")
     fun observeAllSessions(): Flow<List<FocusSessionEntity>>

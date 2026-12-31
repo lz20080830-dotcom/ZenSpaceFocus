@@ -22,4 +22,6 @@ data class FocusSessionEntity(
     val isCompleted: Boolean,
     @ColumnInfo(name = "space_id")
     val spaceId: Long? = null,
+    @ColumnInfo(name = "note_summary")
+    val noteSummary: String = "",
 )

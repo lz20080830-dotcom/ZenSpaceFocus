@@ -13,6 +13,7 @@ import com.zenspace.focus.data.prefs.ActiveSessionSnapshot
 import com.zenspace.focus.data.prefs.UserPreferencesRepository
 import com.zenspace.focus.domain.model.FocusMode
 import com.zenspace.focus.domain.model.InstalledAppInfo
+import com.zenspace.focus.domain.model.VaultResourceItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -55,6 +56,10 @@ class FocusRepository(
     }
 
     fun observeSessions(): Flow<List<FocusSessionEntity>> = sessionDao.observeAllSessions()
+
+    suspend fun clearSessionNote(sessionId: Long) = withContext(Dispatchers.IO) {
+        sessionDao.clearNoteSummary(sessionId)
+    }
 
     fun observeSpaces(): Flow<List<WhitelistSpaceEntity>> = whitelistDao.observeSpaces()
 
@@ -153,6 +158,7 @@ class FocusRepository(
         durationMinutes: Int,
         spaceId: Long?,
         previousDndFilter: Int,
+        isNightAutoZen: Boolean = false,
     ): ActiveSessionSnapshot {
         val now = System.currentTimeMillis()
         val endTs = now + durationMinutes * 60_000L
@@ -161,6 +167,7 @@ class FocusRepository(
             endTimestampMs = endTs,
             spaceId = spaceId,
             previousDndFilter = previousDndFilter,
+            isNightAutoZen = isNightAutoZen,
         )
     }
 
@@ -169,10 +176,21 @@ class FocusRepository(
         endTimestampMs: Long,
         spaceId: Long?,
         previousDndFilter: Int,
+        isNightAutoZen: Boolean = false,
     ): ActiveSessionSnapshot = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val safeEndTs = endTimestampMs.coerceAtLeast(now + 60_000L)
         val plannedDurationMin = (((safeEndTs - now) + 30_000L) / 60_000L).toInt().coerceAtLeast(1)
+        val currentPrefs = prefs.getUserPrefsOnce()
+        val allowVideo = when {
+            isNightAutoZen -> false
+            mode == FocusMode.LIGHT_ZEN -> true
+            else -> currentPrefs.allowVideoInNormalSuperZen
+        }
+        val lockedResources: List<VaultResourceItem> = currentPrefs.vaultPreselectedResources.filter { item ->
+            allowVideo || !item.fileType.isVideo
+        }
+
         val sessionId = sessionDao.insert(
             FocusSessionEntity(
                 mode = mode.name,
@@ -182,6 +200,7 @@ class FocusRepository(
                 plannedDurationMin = plannedDurationMin,
                 isCompleted = false,
                 spaceId = if (mode == FocusMode.LIGHT_ZEN) spaceId else null,
+                noteSummary = "",
             )
         )
         val snapshot = ActiveSessionSnapshot(
@@ -193,6 +212,7 @@ class FocusRepository(
             spaceId = if (mode == FocusMode.LIGHT_ZEN) spaceId else null,
             previousDndFilter = previousDndFilter,
             statusBarDisabledByApp = false,
+            activeResources = lockedResources,
         )
         prefs.saveActiveSession(snapshot)
         snapshot
@@ -203,7 +223,8 @@ class FocusRepository(
         isCompleted: Boolean,
         actualEndTimeMs: Long = System.currentTimeMillis(),
     ) = withContext(Dispatchers.IO) {
-        sessionDao.finishSession(sessionId, actualEndTimeMs, isCompleted)
+        val noteSummary = prefs.getActiveSessionNoteOnce(sessionId)
+        sessionDao.finishSession(sessionId, actualEndTimeMs, isCompleted, noteSummary)
         prefs.clearActiveSession()
     }
 

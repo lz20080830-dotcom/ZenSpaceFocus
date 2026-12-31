@@ -13,8 +13,8 @@ android {
         applicationId = "com.zenspace.focus"
         minSdk = 31
         targetSdk = 35
-        versionCode = 215
-        versionName = "2.1.5"
+        versionCode = 216
+        versionName = "2.1.6"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -77,6 +77,9 @@ dependencies {
 
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.ui)
 
     debugImplementation(libs.androidx.ui.tooling)
 }

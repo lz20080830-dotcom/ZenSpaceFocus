@@ -1,6 +1,8 @@
 package com.zenspace.focus.ui
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.zenspace.focus.ZenFocusApp
@@ -12,6 +14,9 @@ import com.zenspace.focus.data.prefs.UserPrefs
 import com.zenspace.focus.domain.model.FocusMode
 import com.zenspace.focus.domain.model.InstalledAppInfo
 import com.zenspace.focus.domain.model.SoundItem
+import com.zenspace.focus.domain.model.VaultCodec
+import com.zenspace.focus.domain.model.VaultProgress
+import com.zenspace.focus.domain.model.VaultResourceItem
 import com.zenspace.focus.service.ActiveFocusUiState
 import com.zenspace.focus.service.CustomScheduleManager
 import com.zenspace.focus.service.FocusAccessibilityService
@@ -42,6 +47,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = UserPrefs(),
+    )
+
+    val activeNoteState: StateFlow<Pair<Long?, String>> = repo.prefs.activeNoteStateFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = null to "",
     )
 
     val activeFocusState: StateFlow<ActiveFocusUiState> = FocusRuntimeState.state
@@ -118,7 +129,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectMode(mode: FocusMode) {
-        viewModelScope.launch { repo.prefs.setLastMode(mode) }
+        viewModelScope.launch {
+            repo.prefs.setLastMode(mode)
+            if (mode == FocusMode.SUPER_ZEN && !userPrefs.value.allowVideoInNormalSuperZen) {
+                val filtered = userPrefs.value.vaultPreselectedResources.filterNot { it.fileType.isVideo }
+                if (filtered.size != userPrefs.value.vaultPreselectedResources.size) {
+                    repo.prefs.setVaultPreselectedResources(filtered)
+                }
+            }
+        }
     }
 
     fun selectDurationMinutes(minutes: Int) {
@@ -156,6 +175,121 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSpeedSliderStyle(style: SpeedSliderStyle) {
         viewModelScope.launch { repo.prefs.setSpeedSliderStyle(style) }
+    }
+
+    fun setAllowVideoInNormalSuperZen(allowed: Boolean) {
+        val prefs = userPrefs.value
+        val inNightLock = prefs.nightAutoZenEnabled && NightAutoZenScheduler.isInNightLockWindow()
+        if (inNightLock || activeFocusState.value.isActive) return
+        viewModelScope.launch {
+            repo.prefs.setAllowVideoInNormalSuperZen(allowed)
+            if (!allowed && prefs.lastMode == FocusMode.SUPER_ZEN) {
+                val filtered = prefs.vaultPreselectedResources.filterNot { it.fileType.isVideo }
+                if (filtered.size != prefs.vaultPreselectedResources.size) {
+                    repo.prefs.setVaultPreselectedResources(filtered)
+                }
+            }
+        }
+    }
+
+    fun onVaultUrisPicked(
+        uris: List<Uri>,
+        onFeedback: (String) -> Unit,
+    ) {
+        if (uris.isEmpty() || activeFocusState.value.isActive) return
+        val prefs = userPrefs.value
+        val inNightLock = prefs.nightAutoZenEnabled && NightAutoZenScheduler.isInNightLockWindow()
+        val videoAllowed = when {
+            inNightLock -> false
+            prefs.lastMode == FocusMode.LIGHT_ZEN -> true
+            else -> prefs.allowVideoInNormalSuperZen
+        }
+
+        viewModelScope.launch {
+            val current = prefs.vaultPreselectedResources.toMutableList()
+            val existingUris = current.map { it.uriString }.toHashSet()
+            val rejectedVideos = mutableListOf<String>()
+            val rejectedUnsupported = mutableListOf<String>()
+
+            for (uri in uris) {
+                val (displayName, sizeBytes) = VaultCodec.queryMeta(app, uri)
+                val mimeType = app.contentResolver.getType(uri).orEmpty()
+                val fileType = VaultCodec.detectFileType(displayName, mimeType)
+
+                if (fileType == null) {
+                    rejectedUnsupported.add(displayName)
+                    continue
+                }
+                if (fileType.isVideo && !videoAllowed) {
+                    rejectedVideos.add(displayName)
+                    continue
+                }
+
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+
+                val uriStr = uri.toString()
+                if (existingUris.add(uriStr)) {
+                    current.add(
+                        VaultResourceItem(
+                            uriString = uriStr,
+                            displayName = displayName,
+                            mimeType = mimeType,
+                            fileType = fileType,
+                            sizeBytes = sizeBytes,
+                        )
+                    )
+                }
+            }
+
+            repo.prefs.setVaultPreselectedResources(current)
+
+            if (rejectedVideos.isNotEmpty() || rejectedUnsupported.isNotEmpty()) {
+                val parts = mutableListOf<String>()
+                if (rejectedVideos.isNotEmpty()) {
+                    val reason = if (inNightLock) {
+                        "夜间自动超禅锁窗期（00:25–06:00）强制仅限电子书，已拒绝视频："
+                    } else {
+                        "当前模式不允许带入视频（如需带入请先勾选「本次允许带入视频」），已拒绝："
+                    }
+                    parts.add("$reason${rejectedVideos.joinToString("、")}")
+                }
+                if (rejectedUnsupported.isNotEmpty()) {
+                    parts.add("不支持的格式（仅支持 PDF / TXT / EPUB / 本地视频）：${rejectedUnsupported.joinToString("、")}")
+                }
+                onFeedback(parts.joinToString("\n"))
+            }
+        }
+    }
+
+    fun removeVaultPreselectedResource(uriString: String) {
+        if (activeFocusState.value.isActive) return
+        viewModelScope.launch {
+            val updated = userPrefs.value.vaultPreselectedResources.filterNot { it.uriString == uriString }
+            repo.prefs.setVaultPreselectedResources(updated)
+        }
+    }
+
+    fun updateVaultProgress(uriString: String, progress: VaultProgress) {
+        viewModelScope.launch {
+            repo.prefs.saveVaultProgress(uriString, progress)
+        }
+    }
+
+    fun saveActiveSessionNote(sessionId: Long, text: String) {
+        viewModelScope.launch {
+            repo.prefs.setActiveSessionNote(sessionId, text)
+        }
+    }
+
+    fun clearSessionNote(sessionId: Long) {
+        viewModelScope.launch {
+            repo.clearSessionNote(sessionId)
+        }
     }
 
     fun setNightAutoZenEnabled(enabled: Boolean) {

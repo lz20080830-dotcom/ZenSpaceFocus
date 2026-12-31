@@ -12,6 +12,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.zenspace.focus.domain.model.AmbientTrack
 import com.zenspace.focus.domain.model.FocusMode
+import com.zenspace.focus.domain.model.VaultCodec
+import com.zenspace.focus.domain.model.VaultProgress
+import com.zenspace.focus.domain.model.VaultResourceItem
 import com.zenspace.focus.ui.components.SpeedSliderStyle
 import com.zenspace.focus.ui.theme.ZenThemeId
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +36,9 @@ data class UserPrefs(
     val nightAutoZenEnabled: Boolean = false,
     val themeId: ZenThemeId = ZenThemeId.CYAN_VALLEY,
     val speedSliderStyle: SpeedSliderStyle = SpeedSliderStyle.WAVY,
+    val allowVideoInNormalSuperZen: Boolean = false,
+    val vaultPreselectedResources: List<VaultResourceItem> = emptyList(),
+    val vaultProgressMap: Map<String, VaultProgress> = emptyMap(),
 ) {
     val ambientTrack: AmbientTrack
         get() = AmbientTrack.fromIdOrDefault(ambientTrackId)
@@ -67,6 +73,7 @@ data class ActiveSessionSnapshot(
     val spaceId: Long?,
     val previousDndFilter: Int,
     val statusBarDisabledByApp: Boolean,
+    val activeResources: List<VaultResourceItem> = emptyList(),
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= endTimestampMs
 }
@@ -86,6 +93,16 @@ class UserPreferencesRepository(context: Context) {
         val NIGHT_AUTO_ZEN_ENABLED = booleanPreferencesKey("night_auto_zen_enabled")
         val THEME_ID = stringPreferencesKey("zen_theme_id")
         val SPEED_SLIDER_STYLE = stringPreferencesKey("speed_slider_style")
+
+        // 专注资料匣与视频权限
+        val ALLOW_VIDEO_NORMAL_SUPER_ZEN = booleanPreferencesKey("allow_video_normal_super_zen")
+        val VAULT_PRESELECTED_JSON = stringPreferencesKey("vault_preselected_json")
+        val VAULT_ACTIVE_JSON = stringPreferencesKey("vault_active_json")
+        val VAULT_PROGRESS_JSON = stringPreferencesKey("vault_progress_json")
+
+        // 超禅清心便签暂存（进程被杀/重启可恢复）
+        val ACTIVE_NOTE_SESSION_ID = longPreferencesKey("active_note_session_id")
+        val ACTIVE_NOTE_TEXT = stringPreferencesKey("active_note_text")
 
         val ACTIVE_SESSION_ID = longPreferencesKey("active_session_id")
         val ACTIVE_MODE = stringPreferencesKey("active_mode")
@@ -117,6 +134,9 @@ class UserPreferencesRepository(context: Context) {
             nightAutoZenEnabled = prefs[Keys.NIGHT_AUTO_ZEN_ENABLED] ?: false,
             themeId = ZenThemeId.fromIdOrDefault(prefs[Keys.THEME_ID]),
             speedSliderStyle = SpeedSliderStyle.fromIdOrDefault(prefs[Keys.SPEED_SLIDER_STYLE]),
+            allowVideoInNormalSuperZen = prefs[Keys.ALLOW_VIDEO_NORMAL_SUPER_ZEN] ?: false,
+            vaultPreselectedResources = VaultCodec.decodeItems(prefs[Keys.VAULT_PRESELECTED_JSON]),
+            vaultProgressMap = VaultCodec.decodeProgressMap(prefs[Keys.VAULT_PROGRESS_JSON]),
         )
     }
 
@@ -124,9 +144,15 @@ class UserPreferencesRepository(context: Context) {
         parseActiveSnapshot(prefs)
     }
 
+    val activeNoteStateFlow: Flow<Pair<Long?, String>> = dataStore.data.map { prefs ->
+        prefs[Keys.ACTIVE_NOTE_SESSION_ID] to (prefs[Keys.ACTIVE_NOTE_TEXT] ?: "")
+    }
+
     suspend fun getActiveSessionOnce(): ActiveSessionSnapshot? {
         return parseActiveSnapshot(dataStore.data.first())
     }
+
+    suspend fun getUserPrefsOnce(): UserPrefs = userPrefsFlow.first()
 
     suspend fun isStatusBarDisabledFlagSet(): Boolean {
         return dataStore.data.first()[Keys.STATUS_BAR_DISABLED] ?: false
@@ -148,6 +174,7 @@ class UserPreferencesRepository(context: Context) {
             spaceId = prefs[Keys.ACTIVE_SPACE_ID],
             previousDndFilter = prefs[Keys.PREVIOUS_DND_FILTER] ?: -1,
             statusBarDisabledByApp = prefs[Keys.STATUS_BAR_DISABLED] ?: false,
+            activeResources = VaultCodec.decodeItems(prefs[Keys.VAULT_ACTIVE_JSON]),
         )
     }
 
@@ -206,6 +233,45 @@ class UserPreferencesRepository(context: Context) {
         dataStore.edit { it[Keys.NIGHT_AUTO_ZEN_ENABLED] = enabled }
     }
 
+    suspend fun setAllowVideoInNormalSuperZen(allowed: Boolean) {
+        dataStore.edit { it[Keys.ALLOW_VIDEO_NORMAL_SUPER_ZEN] = allowed }
+    }
+
+    suspend fun setVaultPreselectedResources(items: List<VaultResourceItem>) {
+        dataStore.edit {
+            if (items.isEmpty()) {
+                it.remove(Keys.VAULT_PRESELECTED_JSON)
+            } else {
+                it[Keys.VAULT_PRESELECTED_JSON] = VaultCodec.encodeItems(items)
+            }
+        }
+    }
+
+    suspend fun saveVaultProgress(uriString: String, progress: VaultProgress) {
+        dataStore.edit { prefs ->
+            val map = VaultCodec.decodeProgressMap(prefs[Keys.VAULT_PROGRESS_JSON]).toMutableMap()
+            map[uriString] = progress
+            prefs[Keys.VAULT_PROGRESS_JSON] = VaultCodec.encodeProgressMap(map)
+        }
+    }
+
+    suspend fun setActiveSessionNote(sessionId: Long, text: String) {
+        dataStore.edit {
+            it[Keys.ACTIVE_NOTE_SESSION_ID] = sessionId
+            it[Keys.ACTIVE_NOTE_TEXT] = text
+        }
+    }
+
+    suspend fun getActiveSessionNoteOnce(sessionId: Long): String {
+        val prefs = dataStore.data.first()
+        val storedId = prefs[Keys.ACTIVE_NOTE_SESSION_ID]
+        return if (storedId == sessionId) {
+            (prefs[Keys.ACTIVE_NOTE_TEXT] ?: "").trim()
+        } else {
+            ""
+        }
+    }
+
     suspend fun saveActiveSession(snapshot: ActiveSessionSnapshot) {
         dataStore.edit {
             it[Keys.ACTIVE_SESSION_ID] = snapshot.sessionId
@@ -220,6 +286,11 @@ class UserPreferencesRepository(context: Context) {
             }
             it[Keys.PREVIOUS_DND_FILTER] = snapshot.previousDndFilter
             it[Keys.STATUS_BAR_DISABLED] = snapshot.statusBarDisabledByApp
+            if (snapshot.activeResources.isEmpty()) {
+                it.remove(Keys.VAULT_ACTIVE_JSON)
+            } else {
+                it[Keys.VAULT_ACTIVE_JSON] = VaultCodec.encodeItems(snapshot.activeResources)
+            }
         }
     }
 
@@ -272,6 +343,9 @@ class UserPreferencesRepository(context: Context) {
             it.remove(Keys.ACTIVE_DURATION_MIN)
             it.remove(Keys.ACTIVE_SPACE_ID)
             it.remove(Keys.PREVIOUS_DND_FILTER)
+            it.remove(Keys.VAULT_ACTIVE_JSON)
+            it.remove(Keys.ACTIVE_NOTE_SESSION_ID)
+            it.remove(Keys.ACTIVE_NOTE_TEXT)
             it[Keys.STATUS_BAR_DISABLED] = false
         }
     }

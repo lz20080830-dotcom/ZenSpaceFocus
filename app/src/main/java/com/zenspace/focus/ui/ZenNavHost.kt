@@ -46,6 +46,7 @@ private object Routes {
 fun ZenNavHost(viewModel: MainViewModel) {
     val activeFocusState by viewModel.activeFocusState.collectAsStateWithLifecycle()
     val prefs by viewModel.userPrefs.collectAsStateWithLifecycle()
+    val activeNotePair by viewModel.activeNoteState.collectAsStateWithLifecycle()
     val spaces by viewModel.whitelistSpaces.collectAsStateWithLifecycle()
     val spaceAppCounts by viewModel.spaceAppCounts.collectAsStateWithLifecycle()
     val quotes by viewModel.quotes.collectAsStateWithLifecycle()
@@ -77,10 +78,23 @@ fun ZenNavHost(viewModel: MainViewModel) {
     ) { isFocusActive ->
         if (isFocusActive) {
             val activeSpaceName = spaces.firstOrNull { it.id == activeFocusState.spaceId }?.name
+            val currentSessionId = activeFocusState.sessionId
+            val restoredNoteText = if (currentSessionId != null && activeNotePair.first == currentSessionId) {
+                activeNotePair.second
+            } else {
+                ""
+            }
             FocusActiveScreen(
                 activeState = activeFocusState,
                 prefs = prefs,
                 activeSpaceName = activeSpaceName,
+                activeNoteText = restoredNoteText,
+                onNoteTextChange = { text ->
+                    if (currentSessionId != null) {
+                        viewModel.saveActiveSessionNote(currentSessionId, text)
+                    }
+                },
+                onUpdateVaultProgress = viewModel::updateVaultProgress,
                 onExitLightZen = { viewModel.stopLightZen() },
                 onAmbientEnabledChange = { viewModel.setAmbientEnabled(it) },
                 onAmbientTrackChange = { viewModel.setAmbientTrack(it) },
@@ -135,6 +149,9 @@ fun ZenNavHost(viewModel: MainViewModel) {
                         onAmbientVolumeChange = viewModel::setAmbientVolume,
                         onAmbientSpeedChange = viewModel::setCurrentTrackSpeed,
                         onNightAutoZenChange = viewModel::setNightAutoZenEnabled,
+                        onAllowVideoInNormalSuperZenChange = viewModel::setAllowVideoInNormalSuperZen,
+                        onPickVaultUris = viewModel::onVaultUrisPicked,
+                        onRemoveVaultResource = viewModel::removeVaultPreselectedResource,
                         onSaveSchedule = viewModel::saveCustomSchedule,
                         onToggleSchedule = viewModel::toggleCustomSchedule,
                         onDeleteSchedule = viewModel::deleteCustomSchedule,
@@ -150,6 +167,7 @@ fun ZenNavHost(viewModel: MainViewModel) {
                 composable(Routes.HISTORY) {
                     FocusHistoryScreen(
                         sessions = sessions,
+                        onClearSessionNote = viewModel::clearSessionNote,
                         onBack = { navController.popBackStack() },
                     )
                 }

@@ -1,5 +1,8 @@
 package com.zenspace.focus.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,6 +34,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -46,6 +53,10 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -81,7 +92,9 @@ import androidx.compose.ui.unit.sp
 import com.zenspace.focus.data.local.entity.ScheduledFocusEntity
 import com.zenspace.focus.data.local.entity.WhitelistSpaceEntity
 import com.zenspace.focus.data.prefs.UserPrefs
+import com.zenspace.focus.domain.model.DurationDialMapper
 import com.zenspace.focus.domain.model.FocusMode
+import com.zenspace.focus.domain.model.VaultResourceItem
 import com.zenspace.focus.domain.model.SoundItem
 import com.zenspace.focus.domain.model.SoundLibrary
 import com.zenspace.focus.service.CustomScheduleManager
@@ -97,6 +110,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     prefs: UserPrefs,
@@ -114,6 +128,9 @@ fun HomeScreen(
     onAmbientVolumeChange: (Float) -> Unit,
     onAmbientSpeedChange: (Float) -> Unit,
     onNightAutoZenChange: (Boolean) -> Unit,
+    onAllowVideoInNormalSuperZenChange: (Boolean) -> Unit,
+    onPickVaultUris: (List<Uri>, (String) -> Unit) -> Unit,
+    onRemoveVaultResource: (String) -> Unit,
     onSaveSchedule: (ScheduledFocusEntity) -> Unit,
     onToggleSchedule: (ScheduledFocusEntity, Boolean) -> Unit,
     onDeleteSchedule: (ScheduledFocusEntity) -> Unit,
@@ -140,6 +157,19 @@ fun HomeScreen(
     var editingSchedule by remember { mutableStateOf<ScheduledFocusEntity?>(null) }
     var showScheduleEditor by remember { mutableStateOf(false) }
     var pendingDeleteSchedule by remember { mutableStateOf<ScheduledFocusEntity?>(null) }
+    var vaultRejectionMessage by remember { mutableStateOf<String?>(null) }
+    var showVaultManageSheet by remember { mutableStateOf(false) }
+    var pendingRemoveVaultResource by remember { mutableStateOf<VaultResourceItem?>(null) }
+
+    val vaultPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onPickVaultUris(uris) { rejectionMsg ->
+                vaultRejectionMessage = rejectionMsg
+            }
+        }
+    }
 
     val selectedSpace = spaces.firstOrNull { it.id == prefs.lastSpaceId } ?: spaces.firstOrNull()
     val tier = permissionStatus.protectionTier(shizukuStatus)
@@ -257,6 +287,20 @@ fun HomeScreen(
                         onOpenPermissions = onOpenPermissions,
                         onOpenSpaces = onOpenSpaces,
                         onOpenQuotes = onOpenQuotes,
+                        nightSwitchLocked = nightSwitchLocked,
+                        onAllowVideoInNormalSuperZenChange = onAllowVideoInNormalSuperZenChange,
+                        onPickVaultFiles = {
+                            vaultPickerLauncher.launch(
+                                arrayOf(
+                                    "application/pdf",
+                                    "text/plain",
+                                    "application/epub+zip",
+                                    "video/*",
+                                    "application/octet-stream",
+                                )
+                            )
+                        },
+                        onOpenVaultManager = { showVaultManageSheet = true },
                         onQuickQuoteClick = { showQuickQuoteDialog = true },
                         onStartClick = {
                             if (tier == ProtectionTier.UNPROTECTED) {
@@ -361,13 +405,57 @@ fun HomeScreen(
     }
 
     if (showSuperZenConfirmDialog) {
+        val effectiveResources = prefs.vaultPreselectedResources.filter { res ->
+            (!nightSwitchLocked && prefs.allowVideoInNormalSuperZen) || !res.fileType.isVideo
+        }
+        val videoCount = effectiveResources.count { it.fileType.isVideo }
+        val noteHint = if (prefs.lastDurationMinutes >= 60) {
+            "本次满 60 分钟，将启用左滑「清心便签」"
+        } else {
+            "本次不足 60 分钟，不启用清心便签"
+        }
         AlertDialog(
             onDismissRequest = { showSuperZenConfirmDialog = false },
             containerColor = colors.surfaceSolid,
-            title = { Text("开始超禅？") },
+            title = { Text("确认开始超禅？", color = colors.textBright) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("倒计时结束前没有提前结束入口，仅支持接听来电与拨打紧急电话；结束后自动解除所有限制。")
+                    Text(
+                        text = "倒计时结束前不可退出，仅支持接听来电、紧急电话与查看本次锁定的本地资料；结束后自动解除所有限制。",
+                        color = colors.textPrimary,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.borderSoft, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "设定时长：${DurationDialMapper.formatDuration(prefs.lastDurationMinutes)}",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textBright,
+                        )
+                        Text(
+                            text = if (effectiveResources.isEmpty()) {
+                                "专注资料匣：未带入任何资料（开始后不可添加）"
+                            } else if (videoCount > 0) {
+                                "专注资料匣：已带入 ${effectiveResources.size} 份资料（含 $videoCount 个视频），开始后锁定"
+                            } else {
+                                "专注资料匣：已带入 ${effectiveResources.size} 份电子书/文档，开始后锁定"
+                            },
+                            fontSize = 12.sp,
+                            color = colors.textSecondary,
+                        )
+                        Text(
+                            text = noteHint,
+                            fontSize = 12.sp,
+                            color = colors.textSecondary,
+                        )
+                    }
                     Text(
                         text = "当前防护等级：${tier.label} — ${tier.summary}",
                         color = if (tier == ProtectionTier.FULL_LOCK) colors.accentStrong else colors.amber,
@@ -438,6 +526,169 @@ fun HomeScreen(
                 editingSchedule = null
                 if (saved.enabled && (!permissionStatus.exactAlarmGranted || !permissionStatus.postNotificationsGranted)) {
                     showExactAlarmPrompt = true
+                }
+            },
+        )
+    }
+
+    if (showVaultManageSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showVaultManageSheet = false },
+            sheetState = sheetState,
+            containerColor = colors.surfaceSolid,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "已选资料（${prefs.vaultPreselectedResources.size} 份）",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textBright,
+                    )
+                    TextButton(
+                        onClick = {
+                            vaultPickerLauncher.launch(
+                                arrayOf(
+                                    "application/pdf",
+                                    "text/plain",
+                                    "application/epub+zip",
+                                    "video/*",
+                                    "application/octet-stream",
+                                )
+                            )
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = colors.accentStrong,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text("添加资料", color = colors.accentStrong, fontSize = 13.sp)
+                    }
+                }
+
+                Text(
+                    text = "专注开始后将锁定此列表，仅可查看已选本地资料。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+
+                if (prefs.vaultPreselectedResources.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.borderSoft, RoundedCornerShape(14.dp))
+                            .padding(vertical = 24.dp, horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "尚未添加任何资料，点击右上角「添加资料」选择本地 PDF、TXT、EPUB 或视频。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 380.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        prefs.vaultPreselectedResources.forEach { res ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.surfaceElevated)
+                                    .border(1.dp, colors.borderSoft, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "[${res.fileType.displayName}] ${res.displayName}",
+                                    fontSize = 13.sp,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                IconButton(
+                                    onClick = { pendingRemoveVaultResource = res },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "移除资料",
+                                        tint = colors.danger,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+        }
+    }
+
+    pendingRemoveVaultResource?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoveVaultResource = null },
+            containerColor = colors.surfaceSolid,
+            title = { Text("移出专注资料匣？", color = colors.textBright) },
+            text = {
+                Text(
+                    text = "确定将「${target.displayName}」从资料匣移除吗？仅移出本应用列表，不会删除手机原文件。",
+                    color = colors.textSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onRemoveVaultResource(target.uriString)
+                        pendingRemoveVaultResource = null
+                    },
+                ) {
+                    Text("移除", color = colors.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveVaultResource = null }) {
+                    Text("取消", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    vaultRejectionMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { vaultRejectionMessage = null },
+            containerColor = colors.surfaceSolid,
+            title = { Text("部分资料未添加", color = colors.textBright) },
+            text = { Text(msg, color = colors.textSecondary) },
+            confirmButton = {
+                TextButton(onClick = { vaultRejectionMessage = null }) {
+                    Text("知道了", color = colors.accentStrong)
                 }
             },
         )
@@ -570,6 +821,10 @@ private fun FocusMainPage(
     onDurationChange: (Int) -> Unit,
     onOpenPermissions: () -> Unit,
     onOpenSpaces: () -> Unit,
+    nightSwitchLocked: Boolean,
+    onAllowVideoInNormalSuperZenChange: (Boolean) -> Unit,
+    onPickVaultFiles: () -> Unit,
+    onOpenVaultManager: () -> Unit,
     onOpenQuotes: () -> Unit,
     onQuickQuoteClick: () -> Unit,
     onStartClick: () -> Unit,
@@ -832,6 +1087,122 @@ private fun FocusMainPage(
                     fontSize = 11.5.sp,
                     color = colors.textPrimary.copy(alpha = 0.65f),
                 )
+            }
+        }
+
+        // 专注资料匣紧凑入口卡片（点击展开底部抽屉管理，避免首页铺开长列表误触）
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.border, RoundedCornerShape(18.dp))
+                .clickable {
+                    if (prefs.vaultPreselectedResources.isEmpty()) {
+                        onPickVaultFiles()
+                    } else {
+                        onOpenVaultManager()
+                    }
+                }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderOpen,
+                        contentDescription = null,
+                        tint = colors.accentStrong,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "专注资料匣（${prefs.vaultPreselectedResources.size} 份）",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textPrimary,
+                        )
+                        val ruleHint = when {
+                            nightSwitchLocked -> "夜间锁窗期仅限电子书（PDF / TXT / EPUB）"
+                            prefs.lastMode == FocusMode.LIGHT_ZEN -> "轻禅支持 PDF / TXT / EPUB 与本地视频"
+                            prefs.allowVideoInNormalSuperZen -> "超禅已勾选允许视频 · 开始后锁定"
+                            else -> "超禅默认仅限 PDF / TXT / EPUB"
+                        }
+                        Text(
+                            text = ruleHint,
+                            fontSize = 11.sp,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (prefs.vaultPreselectedResources.isNotEmpty()) {
+                        TextButton(onClick = onOpenVaultManager) {
+                            Text("管理", fontSize = 12.5.sp, color = colors.textSecondary)
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    } else {
+                        TextButton(onClick = onPickVaultFiles) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = colors.accentStrong,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text("选择资料", fontSize = 12.5.sp, color = colors.accentStrong)
+                        }
+                    }
+                }
+            }
+
+            if (prefs.lastMode == FocusMode.SUPER_ZEN) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.surfaceElevated)
+                        .clickable(enabled = !nightSwitchLocked) {
+                            onAllowVideoInNormalSuperZenChange(!prefs.allowVideoInNormalSuperZen)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = if (nightSwitchLocked) false else prefs.allowVideoInNormalSuperZen,
+                        onCheckedChange = { onAllowVideoInNormalSuperZenChange(it) },
+                        enabled = !nightSwitchLocked,
+                    )
+                    Column {
+                        Text(
+                            text = "本次允许带入视频",
+                            fontSize = 12.5.sp,
+                            color = if (nightSwitchLocked) colors.textFaint else colors.textPrimary,
+                        )
+                        if (nightSwitchLocked) {
+                            Text(
+                                text = "00:25–06:00 夜间自动超禅锁窗期不可更改，强制禁止视频",
+                                fontSize = 10.5.sp,
+                                color = colors.amber,
+                            )
+                        }
+                    }
+                }
             }
         }
 

@@ -3,6 +3,13 @@ package com.zenspace.focus.ui.screens
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -19,10 +26,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +40,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
@@ -56,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -64,6 +77,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -73,8 +87,16 @@ import com.zenspace.focus.domain.model.DurationDialMapper
 import com.zenspace.focus.domain.model.FocusMode
 import com.zenspace.focus.domain.model.SoundItem
 import com.zenspace.focus.domain.model.SoundLibrary
+import com.zenspace.focus.domain.model.VaultFileType
+import com.zenspace.focus.domain.model.VaultProgress
+import com.zenspace.focus.domain.model.VaultResourceItem
 import com.zenspace.focus.service.ActiveFocusUiState
 import com.zenspace.focus.ui.components.AmbientSoundSheet
+import com.zenspace.focus.ui.components.vault.EpubVaultViewer
+import com.zenspace.focus.ui.components.vault.PdfVaultViewer
+import com.zenspace.focus.ui.components.vault.TxtVaultViewer
+import com.zenspace.focus.ui.components.vault.VaultBottomSheet
+import com.zenspace.focus.ui.components.vault.VideoVaultViewer
 import com.zenspace.focus.ui.theme.ZenTheme
 import java.util.Locale
 import kotlin.math.abs
@@ -91,6 +113,9 @@ fun FocusActiveScreen(
     activeState: ActiveFocusUiState,
     prefs: UserPrefs,
     activeSpaceName: String? = null,
+    activeNoteText: String = "",
+    onNoteTextChange: (String) -> Unit = {},
+    onUpdateVaultProgress: (String, VaultProgress) -> Unit = { _, _ -> },
     onExitLightZen: () -> Unit,
     onAmbientEnabledChange: (Boolean) -> Unit,
     onAmbientTrackChange: (SoundItem) -> Unit,
@@ -102,6 +127,7 @@ fun FocusActiveScreen(
     val themeId = ZenTheme.themeId
     val isDark = ZenTheme.isDark
     val isSuperZen = activeState.mode == FocusMode.SUPER_ZEN
+    val noteEnabled = isSuperZen && activeState.plannedDurationMin >= 60
     val accentColor = if (isSuperZen) colors.amber else colors.accentStrong
 
     val currentSound = remember(context, prefs.ambientTrackId) {
@@ -112,6 +138,8 @@ fun FocusActiveScreen(
     var showExitConfirm by remember { mutableStateOf(false) }
     var showAmbientSheet by remember { mutableStateOf(false) }
     var showSpaceAppsSheet by remember { mutableStateOf(false) }
+    var showVaultSheet by remember { mutableStateOf(false) }
+    var openedResource by remember { mutableStateOf<VaultResourceItem?>(null) }
 
     val allowedAppShortcuts = remember(activeState.allowedPackages, isSuperZen) {
         if (isSuperZen) {
@@ -151,9 +179,11 @@ fun FocusActiveScreen(
         }
     }
 
-    // 超禅期间拦截应用内返回键
-    BackHandler(enabled = isSuperZen) {
-        // 故意吞掉返回事件
+    // 返回键：打开资料阅读器/播放器时先关闭阅读器，超禅期间其余情况吞掉返回事件
+    BackHandler(enabled = openedResource != null || isSuperZen) {
+        if (openedResource != null) {
+            openedResource = null
+        }
     }
 
     Box(
@@ -198,182 +228,97 @@ fun FocusActiveScreen(
                 ),
         )
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 48.dp),
-        ) {
-            // 顶部模式标识
-            Column(
-                modifier = Modifier.align(Alignment.TopCenter),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.14f))
-                        .border(1.dp, accentColor.copy(alpha = 0.45f), CircleShape)
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shield,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "${activeState.mode.displayName}进行中",
-                        color = accentColor,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-
-                if (isSuperZen) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = if (activeState.shizukuLockActive) {
-                            "Shizuku 强锁已生效 · 结束后自动解除"
-                        } else {
-                            "无障碍降级守护中（状态栏下拉限制已减弱）"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
-                    )
-                }
-            }
-
-            // 中央大字剩余时间 + 文案
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = DurationDialMapper.formatRemainingMillis(activeState.remainingMs),
-                    fontSize = 64.sp,
-                    fontWeight = FontWeight.ExtraLight,
-                    color = colors.textBright,
-                    letterSpacing = 2.sp,
-                )
-                Spacer(modifier = Modifier.height(24.dp))
-                Text(
-                    text = prefs.selectedQuoteText,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Light,
-                    color = colors.textSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-            }
-
-            // 底部操作栏：轻禅白名单空间入口 + 声景与倍速 + 紧急拨号 / 退出按钮（仅轻禅显示）
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (!isSuperZen) {
-                    val spaceTitle = activeSpaceName?.takeIf { it.isNotBlank() } ?: "白名单空间"
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colors.accent.copy(alpha = 0.14f))
-                            .border(1.dp, colors.accent.copy(alpha = 0.45f), CircleShape)
-                            .clickable { showSpaceAppsSheet = true }
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Apps,
-                            contentDescription = "打开白名单空间",
-                            tint = colors.accentStrong,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "$spaceTitle · 放行 ${allowedAppShortcuts.size} 个应用",
-                            color = colors.accentStrong,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val soundLabel = if (prefs.ambientEnabled) {
-                        if (abs(currentSpeed - UserPrefs.DEFAULT_SPEED) >= 0.01f) {
-                            "${currentSound.displayName} · ${String.format(Locale.US, "%.2fx", currentSpeed)}"
-                        } else {
-                            currentSound.displayName
-                        }
-                    } else {
-                        "专注声景"
-                    }
-
-                    OutlinedButton(
-                        onClick = { showAmbientSheet = true },
-                        shape = CircleShape,
-                        modifier = Modifier.height(44.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = null,
-                            tint = if (prefs.ambientEnabled) colors.accentStrong else colors.textSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = soundLabel,
-                            color = colors.textPrimary,
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = {
+        if (noteEnabled) {
+            val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = openedResource == null && !showVaultSheet && !showAmbientSheet,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                if (page == 0) {
+                    FocusCountdownContent(
+                        activeState = activeState,
+                        prefs = prefs,
+                        isSuperZen = isSuperZen,
+                        noteEnabled = true,
+                        accentColor = accentColor,
+                        activeSpaceName = activeSpaceName,
+                        allowedAppsCount = allowedAppShortcuts.size,
+                        currentSoundName = currentSound.displayName,
+                        currentSpeed = currentSpeed,
+                        onOpenSpaceApps = { showSpaceAppsSheet = true },
+                        onOpenVault = { showVaultSheet = true },
+                        onOpenAmbient = { showAmbientSheet = true },
+                        onOpenExitConfirm = { showExitConfirm = true },
+                        onDialEmergency = {
                             runCatching {
                                 val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 context.startActivity(dialIntent)
                             }
                         },
-                        shape = CircleShape,
-                        modifier = Modifier.height(44.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Call,
-                            contentDescription = null,
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = "紧急电话", color = colors.textSecondary)
-                    }
-                }
-
-                if (!isSuperZen) {
-                    TextButton(onClick = { showExitConfirm = true }) {
-                        Text(
-                            text = "提前退出轻禅",
-                            color = colors.danger,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                    )
                 } else {
-                    Text(
-                        text = "超禅模式不提供退出按钮，请安心放下手机",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary.copy(alpha = 0.72f),
+                    SuperZenNotePadPage(
+                        noteText = activeNoteText,
+                        remainingMs = activeState.remainingMs,
+                        onNoteTextChange = onNoteTextChange,
                     )
                 }
+            }
+        } else {
+            FocusCountdownContent(
+                activeState = activeState,
+                prefs = prefs,
+                isSuperZen = isSuperZen,
+                noteEnabled = false,
+                accentColor = accentColor,
+                activeSpaceName = activeSpaceName,
+                allowedAppsCount = allowedAppShortcuts.size,
+                currentSoundName = currentSound.displayName,
+                currentSpeed = currentSpeed,
+                onOpenSpaceApps = { showSpaceAppsSheet = true },
+                onOpenVault = { showVaultSheet = true },
+                onOpenAmbient = { showAmbientSheet = true },
+                onOpenExitConfirm = { showExitConfirm = true },
+                onDialEmergency = {
+                    runCatching {
+                        val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(dialIntent)
+                    }
+                },
+            )
+        }
+
+        // 全屏资料查看器覆盖层（纯离线、无外链跳转）
+        openedResource?.let { res ->
+            val progress = prefs.vaultProgressMap[res.uriString] ?: VaultProgress()
+            when (res.fileType) {
+                VaultFileType.PDF -> PdfVaultViewer(
+                    item = res,
+                    initialProgress = progress,
+                    onUpdateProgress = { onUpdateVaultProgress(res.uriString, it) },
+                    onClose = { openedResource = null },
+                )
+                VaultFileType.TXT -> TxtVaultViewer(
+                    item = res,
+                    initialProgress = progress,
+                    onUpdateProgress = { onUpdateVaultProgress(res.uriString, it) },
+                    onClose = { openedResource = null },
+                )
+                VaultFileType.EPUB -> EpubVaultViewer(
+                    item = res,
+                    initialProgress = progress,
+                    onUpdateProgress = { onUpdateVaultProgress(res.uriString, it) },
+                    onClose = { openedResource = null },
+                )
+                VaultFileType.VIDEO -> VideoVaultViewer(
+                    item = res,
+                    initialProgress = progress,
+                    onUpdateProgress = { onUpdateVaultProgress(res.uriString, it) },
+                    onClose = { openedResource = null },
+                )
             }
         }
     }
@@ -415,6 +360,17 @@ fun FocusActiveScreen(
             onVolumeChange = onAmbientVolumeChange,
             onSpeedChange = onAmbientSpeedChange,
             onDismiss = { showAmbientSheet = false },
+        )
+    }
+
+    if (showVaultSheet) {
+        VaultBottomSheet(
+            resources = activeState.activeResources,
+            onSelectResource = { res ->
+                showVaultSheet = false
+                openedResource = res
+            },
+            onDismiss = { showVaultSheet = false },
         )
     }
 
@@ -538,6 +494,361 @@ fun FocusActiveScreen(
                 }
                 Spacer(modifier = Modifier.height(20.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun FocusCountdownContent(
+    activeState: ActiveFocusUiState,
+    prefs: UserPrefs,
+    isSuperZen: Boolean,
+    noteEnabled: Boolean,
+    accentColor: androidx.compose.ui.graphics.Color,
+    activeSpaceName: String?,
+    allowedAppsCount: Int,
+    currentSoundName: String,
+    currentSpeed: Float,
+    onOpenSpaceApps: () -> Unit,
+    onOpenVault: () -> Unit,
+    onOpenAmbient: () -> Unit,
+    onOpenExitConfirm: () -> Unit,
+    onDialEmergency: () -> Unit,
+) {
+    val colors = ZenTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 48.dp),
+    ) {
+        // 顶部模式标识
+        Column(
+            modifier = Modifier.align(Alignment.TopCenter),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = 0.14f))
+                    .border(1.dp, accentColor.copy(alpha = 0.45f), CircleShape)
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "${activeState.mode.displayName}进行中",
+                    color = accentColor,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+
+            if (isSuperZen) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (activeState.shizukuLockActive) {
+                        "Shizuku 强锁已生效 · 结束后自动解除"
+                    } else {
+                        "无障碍降级守护中（状态栏下拉限制已减弱）"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            }
+        }
+
+        // 中央大字剩余时间 + 文案
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = DurationDialMapper.formatRemainingMillis(activeState.remainingMs),
+                fontSize = 64.sp,
+                fontWeight = FontWeight.ExtraLight,
+                color = colors.textBright,
+                letterSpacing = 2.sp,
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Text(
+                text = prefs.selectedQuoteText,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Light,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            if (noteEnabled) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "← 左滑进入清心便签",
+                    fontSize = 12.sp,
+                    color = colors.textFaint,
+                    letterSpacing = 0.6.sp,
+                )
+            }
+        }
+
+        // 底部操作栏：轻禅白名单空间入口 + 专注资料匣 + 声景与倍速 + 紧急拨号 / 退出按钮
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (!isSuperZen) {
+                val spaceTitle = activeSpaceName?.takeIf { it.isNotBlank() } ?: "白名单空间"
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.accent.copy(alpha = 0.14f))
+                        .border(1.dp, colors.accent.copy(alpha = 0.45f), CircleShape)
+                        .clickable { onOpenSpaceApps() }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Apps,
+                        contentDescription = "打开白名单空间",
+                        tint = colors.accentStrong,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "$spaceTitle · 放行 $allowedAppsCount 个应用",
+                        color = colors.accentStrong,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+
+            // 专注资料匣入口（严格锁定本次传入的本地文件）
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.surface)
+                    .border(1.dp, colors.border, CircleShape)
+                    .clickable { onOpenVault() }
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FolderOpen,
+                    contentDescription = "打开专注资料匣",
+                    tint = colors.accentStrong,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                val vaultCount = activeState.activeResources.size
+                Text(
+                    text = if (vaultCount > 0) "专注资料匣 · $vaultCount 份资料" else "专注资料匣（未传入）",
+                    color = colors.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val soundLabel = if (prefs.ambientEnabled) {
+                    if (abs(currentSpeed - UserPrefs.DEFAULT_SPEED) >= 0.01f) {
+                        "$currentSoundName · ${String.format(Locale.US, "%.2fx", currentSpeed)}"
+                    } else {
+                        currentSoundName
+                    }
+                } else {
+                    "专注声景"
+                }
+
+                OutlinedButton(
+                    onClick = onOpenAmbient,
+                    shape = CircleShape,
+                    modifier = Modifier.height(44.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = if (prefs.ambientEnabled) colors.accentStrong else colors.textSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = soundLabel,
+                        color = colors.textPrimary,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onDialEmergency,
+                    shape = CircleShape,
+                    modifier = Modifier.height(44.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Call,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = "紧急电话", color = colors.textSecondary)
+                }
+            }
+
+            if (!isSuperZen) {
+                TextButton(onClick = onOpenExitConfirm) {
+                    Text(
+                        text = "提前退出轻禅",
+                        color = colors.danger,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            } else {
+                Text(
+                    text = "超禅模式不提供退出按钮，请安心放下手机",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary.copy(alpha = 0.72f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SuperZenNotePadPage(
+    noteText: String,
+    remainingMs: Long,
+    onNoteTextChange: (String) -> Unit,
+) {
+    val colors = ZenTheme.colors
+    val textColorInt = colors.textPrimary.toArgb()
+    val hintColorInt = colors.textFaint.toArgb()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .padding(horizontal = 24.dp, vertical = 42.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // 顶部素纸标题与剩余时间
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.EditNote,
+                    contentDescription = null,
+                    tint = colors.accentStrong,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "清心便签",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textBright,
+                    )
+                    Text(
+                        text = "写下挂念之事，安心回到当下 · 右滑返回倒计时 →",
+                        fontSize = 11.5.sp,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+
+            Text(
+                text = DurationDialMapper.formatRemainingMillis(remainingMs),
+                fontSize = 13.sp,
+                color = colors.amber,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+
+        // 素纸输入区：使用原生 EditText 以确保应用 IME_FLAG_NO_EXTRACT_UI 等输入法工具栏限制
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.surfaceElevated)
+                .border(1.dp, colors.border, RoundedCornerShape(20.dp))
+                .padding(18.dp),
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    EditText(ctx).apply {
+                        background = null
+                        gravity = Gravity.TOP or Gravity.START
+                        isSingleLine = false
+                        inputType = InputType.TYPE_CLASS_TEXT or
+                            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                        imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
+                            EditorInfo.IME_FLAG_NO_FULLSCREEN
+                        privateImeOptions = "nm,com.google.android.inputmethod.latin.noMicrophoneKey"
+                        hint = "此刻脑海里还有什么待办、灵感或牵挂？\n先记在这里，专注结束后会自动汇总到「专注记录」。"
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                        setLineSpacing(0f, 1.45f)
+                        setTextColor(textColorInt)
+                        setHintTextColor(hintColorInt)
+                        setText(noteText)
+                        setSelection(noteText.length)
+                        addTextChangedListener(
+                            object : TextWatcher {
+                                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                                override fun afterTextChanged(s: Editable?) {
+                                    val updated = s?.toString() ?: ""
+                                    onNoteTextChange(updated)
+                                }
+                            }
+                        )
+                    }
+                },
+                update = { editText ->
+                    editText.setTextColor(textColorInt)
+                    editText.setHintTextColor(hintColorInt)
+                    if (editText.text?.toString() != noteText) {
+                        val sel = noteText.length
+                        editText.setText(noteText)
+                        editText.setSelection(sel)
+                    }
+                },
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "已自动暂存 · 进程重启可恢复",
+                fontSize = 11.5.sp,
+                color = colors.textFaint,
+            )
+            Text(
+                text = "${noteText.length} 字",
+                fontSize = 11.5.sp,
+                color = colors.textSecondary,
+            )
         }
     }
 }

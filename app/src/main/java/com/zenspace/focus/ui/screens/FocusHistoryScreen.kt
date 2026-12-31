@@ -1,5 +1,6 @@
 package com.zenspace.focus.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,12 +12,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,8 +62,11 @@ import java.util.Locale
 @Composable
 fun FocusHistoryScreen(
     sessions: List<FocusSessionEntity>,
+    onClearSessionNote: (Long) -> Unit = {},
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val colors = ZenTheme.colors
     val colorScheme = MaterialTheme.colorScheme
     val zone = remember { ZoneId.systemDefault() }
@@ -190,44 +202,131 @@ fun FocusHistoryScreen(
                     val startStr = Instant.ofEpochMilli(session.startTimeMs).atZone(zone).format(dateTimeFormatter)
                     val endStr = Instant.ofEpochMilli(session.actualEndTimeMs).atZone(zone).format(timeOnlyFormatter)
 
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(colors.surface)
                             .border(1.dp, colorScheme.outline, RoundedCornerShape(14.dp))
                             .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = mode.displayName,
+                                        color = modeColor,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "计划 ${DurationDialMapper.formatDuration(session.plannedDurationMin)}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = mode.displayName,
-                                    color = modeColor,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = "计划 ${DurationDialMapper.formatDuration(session.plannedDurationMin)}",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = "$startStr — $endStr",
+                                    style = MaterialTheme.typography.bodySmall,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
+
                             Text(
-                                text = "$startStr — $endStr",
+                                text = if (session.isCompleted) "已完成" else "未完成",
+                                color = if (session.isCompleted) colorScheme.secondary else colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
                             )
                         }
 
-                        Text(
-                            text = if (session.isCompleted) "已完成" else "未完成",
-                            color = if (session.isCompleted) colorScheme.secondary else colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                        )
+                        if (session.noteSummary.isNotBlank()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.surfaceElevated)
+                                    .border(1.dp, colors.borderSoft, RoundedCornerShape(10.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.EditNote,
+                                            contentDescription = null,
+                                            tint = colors.accentStrong,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "清心便签汇总",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.accentStrong,
+                                        )
+                                    }
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(colors.accent.copy(alpha = 0.14f))
+                                                .clickable {
+                                                    clipboardManager.setText(AnnotatedString(session.noteSummary))
+                                                    Toast.makeText(context, "已复制便签内容", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = "复制便签",
+                                                tint = colors.accentStrong,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("复制", fontSize = 11.5.sp, color = colors.accentStrong)
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(colors.danger.copy(alpha = 0.12f))
+                                                .clickable { onClearSessionNote(session.id) }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = "清理便签",
+                                                tint = colors.danger,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("清理", fontSize = 11.5.sp, color = colors.danger)
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = session.noteSummary,
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    color = colors.textPrimary,
+                                )
+                            }
+                        }
                     }
                 }
             }
