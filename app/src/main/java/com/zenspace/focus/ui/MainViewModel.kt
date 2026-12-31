@@ -10,6 +10,7 @@ import com.zenspace.focus.data.local.entity.FocusSessionEntity
 import com.zenspace.focus.data.local.entity.QuoteEntity
 import com.zenspace.focus.data.local.entity.ScheduledFocusEntity
 import com.zenspace.focus.data.local.entity.WhitelistSpaceEntity
+import com.zenspace.focus.data.prefs.NoteUnlockPolicy
 import com.zenspace.focus.data.prefs.UserPrefs
 import com.zenspace.focus.domain.model.FocusMode
 import com.zenspace.focus.domain.model.InstalledAppInfo
@@ -175,6 +176,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSpeedSliderStyle(style: SpeedSliderStyle) {
         viewModelScope.launch { repo.prefs.setSpeedSliderStyle(style) }
+    }
+
+    fun setNoteUnlockPolicy(policy: NoteUnlockPolicy) {
+        viewModelScope.launch { repo.prefs.setNoteUnlockPolicy(policy) }
+    }
+
+    fun setReaderKeepScreenOn(keepOn: Boolean) {
+        viewModelScope.launch { repo.prefs.setReaderKeepScreenOn(keepOn) }
     }
 
     fun setAllowVideoInNormalSuperZen(allowed: Boolean) {

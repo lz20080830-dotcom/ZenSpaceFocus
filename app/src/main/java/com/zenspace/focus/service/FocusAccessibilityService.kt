@@ -41,6 +41,17 @@ class FocusAccessibilityService : AccessibilityService() {
     private var lastRedirectElapsedMs: Long = 0L
     private var lastEscapeElapsedMs: Long = 0L
     private var consecutiveEscapeCount: Int = 0
+    private var cachedDefaultImePkg: String? = null
+    private var lastImeQueryElapsedMs: Long = 0L
+
+    private fun getDefaultImePackageCached(): String? {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastImeQueryElapsedMs >= 2_000L) {
+            cachedDefaultImePkg = SystemPackages.getDefaultImePackage(this)
+            lastImeQueryElapsedMs = now
+        }
+        return cachedDefaultImePkg
+    }
 
     override fun onServiceConnected() {
         try {
@@ -65,7 +76,7 @@ class FocusAccessibilityService : AccessibilityService() {
             }
             if (System.currentTimeMillis() >= state.endTimestampMs) return
 
-            val defaultImePkg = SystemPackages.getDefaultImePackage(this)
+            val defaultImePkg = getDefaultImePackageCached()
             val eventWindowId = event.windowId
             val isImeWindowType = runCatching {
                 windows?.any { it.id == eventWindowId && it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } == true
@@ -139,6 +150,10 @@ class FocusAccessibilityService : AccessibilityService() {
                 return super.onKeyEvent(event)
             }
             val keyCode = event?.keyCode ?: return super.onKeyEvent(event)
+            // 超禅期间若正在应用内浏览资料匣（PDF/EPUB/TXT/视频）或速记抽屉，放行返回键交由应用内 BackHandler 关闭阅读器
+            if (keyCode == KeyEvent.KEYCODE_BACK && FocusRuntimeState.isVaultViewerOpen.value) {
+                return super.onKeyEvent(event)
+            }
             when (keyCode) {
                 KeyEvent.KEYCODE_BACK,
                 KeyEvent.KEYCODE_HOME,

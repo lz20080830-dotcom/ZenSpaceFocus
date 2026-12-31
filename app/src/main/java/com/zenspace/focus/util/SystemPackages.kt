@@ -52,6 +52,17 @@ object SystemPackages {
         "voicepanel",
     )
 
+    private val IME_SAFE_OVERLAY_ACTIVITY_HINTS = listOf(
+        "voice",
+        "speech",
+        "handwrit",
+        "dictat",
+        "float",
+        "candidate",
+        "keyboard",
+        "inputpanel",
+    )
+
     private val IME_ESCAPE_ACTIVITY_HINTS = listOf(
         "settings",
         "preference",
@@ -166,7 +177,14 @@ object SystemPackages {
             return true
         }
 
-        // 如果系统能将该类名解析为输入法应用内的独立 Activity（如设置页、皮肤商店、AI 搜索、浏览器），则判定为越狱逃逸
+        // 如果系统能将该类名解析为输入法应用内的独立 Activity：
+        // - 若明显属于设置/商店/浏览器/搜索等逃逸页，严格拦截
+        // - 若属于语音输入/手写板/悬浮候选等纯输入辅助透明 Activity 且不含逃逸关键词，予以放行防误杀
+        val hasEscapeHint = IME_ESCAPE_ACTIVITY_HINTS.any { lowerClass.contains(it) }
+        if (hasEscapeHint && lowerClass.endsWith("activity")) {
+            return false
+        }
+
         val isDeclaredActivity = runCatching {
             context.packageManager.getActivityInfo(
                 ComponentName(imePackage, className),
@@ -176,11 +194,9 @@ object SystemPackages {
         }.getOrDefault(false)
 
         if (isDeclaredActivity) {
-            return false
-        }
-
-        // 若类名虽未在 Manifest 显式匹配到，但明显属于设置/商店/浏览器等外部页面，同样拦截
-        if (IME_ESCAPE_ACTIVITY_HINTS.any { lowerClass.contains(it) } && lowerClass.endsWith("activity")) {
+            if (!hasEscapeHint && IME_SAFE_OVERLAY_ACTIVITY_HINTS.any { lowerClass.contains(it) }) {
+                return true
+            }
             return false
         }
 

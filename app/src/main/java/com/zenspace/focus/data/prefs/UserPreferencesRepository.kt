@@ -24,6 +24,49 @@ import java.util.Locale
 
 private val Context.zenPrefsDataStore: DataStore<Preferences> by preferencesDataStore(name = "zen_user_prefs")
 
+enum class NoteUnlockPolicy(
+    val id: String,
+    val displayName: String,
+    val subtitle: String,
+) {
+    SUPER_ZEN_60_MIN(
+        id = "super_60",
+        displayName = "超禅 ≥ 60 分钟（默认）",
+        subtitle = "长时超禅自动解锁左滑清心便签",
+    ),
+    SUPER_ZEN_30_MIN(
+        id = "super_30",
+        displayName = "超禅 ≥ 30 分钟",
+        subtitle = "半小时及以上超禅均可使用便签",
+    ),
+    ALL_SUPER_ZEN(
+        id = "super_all",
+        displayName = "所有超禅",
+        subtitle = "不限时长，每次超禅均可左滑记录杂念",
+    ),
+    ALL_FOCUS(
+        id = "all_focus",
+        displayName = "轻禅与超禅全部开启",
+        subtitle = "轻禅与超禅期间均支持清心便签与速记",
+    ),
+    ;
+
+    fun isUnlocked(mode: FocusMode, plannedDurationMin: Int): Boolean {
+        return when (this) {
+            SUPER_ZEN_60_MIN -> mode == FocusMode.SUPER_ZEN && plannedDurationMin >= 60
+            SUPER_ZEN_30_MIN -> mode == FocusMode.SUPER_ZEN && plannedDurationMin >= 30
+            ALL_SUPER_ZEN -> mode == FocusMode.SUPER_ZEN
+            ALL_FOCUS -> true
+        }
+    }
+
+    companion object {
+        fun fromIdOrDefault(id: String?): NoteUnlockPolicy {
+            return entries.firstOrNull { it.id == id } ?: SUPER_ZEN_60_MIN
+        }
+    }
+}
+
 data class UserPrefs(
     val lastMode: FocusMode = FocusMode.SUPER_ZEN,
     val lastDurationMinutes: Int = 25,
@@ -39,6 +82,8 @@ data class UserPrefs(
     val allowVideoInNormalSuperZen: Boolean = false,
     val vaultPreselectedResources: List<VaultResourceItem> = emptyList(),
     val vaultProgressMap: Map<String, VaultProgress> = emptyMap(),
+    val noteUnlockPolicy: NoteUnlockPolicy = NoteUnlockPolicy.SUPER_ZEN_60_MIN,
+    val readerKeepScreenOn: Boolean = true,
 ) {
     val ambientTrack: AmbientTrack
         get() = AmbientTrack.fromIdOrDefault(ambientTrackId)
@@ -99,6 +144,8 @@ class UserPreferencesRepository(context: Context) {
         val VAULT_PRESELECTED_JSON = stringPreferencesKey("vault_preselected_json")
         val VAULT_ACTIVE_JSON = stringPreferencesKey("vault_active_json")
         val VAULT_PROGRESS_JSON = stringPreferencesKey("vault_progress_json")
+        val NOTE_UNLOCK_POLICY = stringPreferencesKey("note_unlock_policy")
+        val READER_KEEP_SCREEN_ON = booleanPreferencesKey("reader_keep_screen_on")
 
         // 超禅清心便签暂存（进程被杀/重启可恢复）
         val ACTIVE_NOTE_SESSION_ID = longPreferencesKey("active_note_session_id")
@@ -137,6 +184,8 @@ class UserPreferencesRepository(context: Context) {
             allowVideoInNormalSuperZen = prefs[Keys.ALLOW_VIDEO_NORMAL_SUPER_ZEN] ?: false,
             vaultPreselectedResources = VaultCodec.decodeItems(prefs[Keys.VAULT_PRESELECTED_JSON]),
             vaultProgressMap = VaultCodec.decodeProgressMap(prefs[Keys.VAULT_PROGRESS_JSON]),
+            noteUnlockPolicy = NoteUnlockPolicy.fromIdOrDefault(prefs[Keys.NOTE_UNLOCK_POLICY]),
+            readerKeepScreenOn = prefs[Keys.READER_KEEP_SCREEN_ON] ?: true,
         )
     }
 
@@ -235,6 +284,14 @@ class UserPreferencesRepository(context: Context) {
 
     suspend fun setAllowVideoInNormalSuperZen(allowed: Boolean) {
         dataStore.edit { it[Keys.ALLOW_VIDEO_NORMAL_SUPER_ZEN] = allowed }
+    }
+
+    suspend fun setNoteUnlockPolicy(policy: NoteUnlockPolicy) {
+        dataStore.edit { it[Keys.NOTE_UNLOCK_POLICY] = policy.id }
+    }
+
+    suspend fun setReaderKeepScreenOn(keepOn: Boolean) {
+        dataStore.edit { it[Keys.READER_KEEP_SCREEN_ON] = keepOn }
     }
 
     suspend fun setVaultPreselectedResources(items: List<VaultResourceItem>) {

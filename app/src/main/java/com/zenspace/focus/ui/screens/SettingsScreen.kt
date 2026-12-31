@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenspace.focus.BuildConfig
+import com.zenspace.focus.data.prefs.NoteUnlockPolicy
 import com.zenspace.focus.domain.model.SoundLibrary
 import com.zenspace.focus.service.NightAutoZenScheduler
 import com.zenspace.focus.shizuku.AccessibilityRepairResult
@@ -71,9 +72,13 @@ fun SettingsScreen(
     nightAutoZenEnabled: Boolean,
     currentTheme: ZenThemeId,
     currentSpeedSliderStyle: SpeedSliderStyle,
+    currentNoteUnlockPolicy: NoteUnlockPolicy,
+    readerKeepScreenOn: Boolean,
     onNightAutoZenChange: (Boolean) -> Unit,
     onSelectTheme: (ZenThemeId) -> Unit,
     onSelectSpeedSliderStyle: (SpeedSliderStyle) -> Unit,
+    onSelectNoteUnlockPolicy: (NoteUnlockPolicy) -> Unit,
+    onReaderKeepScreenOnChange: (Boolean) -> Unit,
     onOpenPermissions: () -> Unit,
     onOpenSpaces: () -> Unit,
     onOpenQuotes: () -> Unit,
@@ -91,6 +96,7 @@ fun SettingsScreen(
 
     var showThemeDialog by remember { mutableStateOf(false) }
     var showSpeedStyleDialog by remember { mutableStateOf(false) }
+    var showNotePolicyDialog by remember { mutableStateOf(false) }
     var showAudioCreditsDialog by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -181,6 +187,35 @@ fun SettingsScreen(
                 subtitle = "管理内置 10 句与自定义专注文案",
                 onClick = onOpenQuotes,
             )
+            SettingsItemCard(
+                title = "清心便签解锁门槛",
+                subtitle = "当前：${currentNoteUnlockPolicy.displayName.removeSuffix("（默认）")}",
+                onClick = { showNotePolicyDialog = true },
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "阅读与播放时保持屏幕常亮", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "打开专注资料匣看书或看视频时不自动息屏，关闭阅读器后恢复省电",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+                Switch(
+                    checked = readerKeepScreenOn,
+                    onCheckedChange = onReaderKeepScreenOnChange,
+                )
+            }
             SettingsItemCard(
                 title = "无障碍一键修复（Shizuku）",
                 subtitle = if (isRepairingAccessibility) {
@@ -382,6 +417,16 @@ fun SettingsScreen(
         )
     }
 
+    if (showNotePolicyDialog) {
+        NoteUnlockPolicyDialog(
+            currentPolicy = currentNoteUnlockPolicy,
+            onSelect = { picked ->
+                onSelectNoteUnlockPolicy(picked)
+            },
+            onDismiss = { showNotePolicyDialog = false },
+        )
+    }
+
     if (showAudioCreditsDialog) {
         val creditsText = remember(context) { SoundLibrary.loadCreditsText(context) }
         AlertDialog(
@@ -569,6 +614,82 @@ private fun SpeedSliderStyleDialog(
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = "当前样式",
+                                tint = colors.accentStrong,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("完成", color = colors.accentStrong)
+            }
+        },
+    )
+}
+
+@Composable
+private fun NoteUnlockPolicyDialog(
+    currentPolicy: NoteUnlockPolicy,
+    onSelect: (NoteUnlockPolicy) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = ZenTheme.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceSolid,
+        title = {
+            Column {
+                Text("清心便签解锁门槛", color = colors.textBright)
+                Text(
+                    text = "决定在哪些专注场景下解锁左滑便签与阅读器速记入口",
+                    fontSize = 12.sp,
+                    color = colors.textSecondary,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NoteUnlockPolicy.entries.forEach { policy ->
+                    val selected = policy == currentPolicy
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) colors.accent.copy(alpha = 0.16f) else colors.surfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) colors.accent else colors.borderSoft,
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                            .clickable { onSelect(policy) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = policy.displayName,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) colors.textBright else colors.textPrimary,
+                            )
+                            Text(
+                                text = policy.subtitle,
+                                fontSize = 11.5.sp,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        if (selected) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "当前规则",
                                 tint = colors.accentStrong,
                                 modifier = Modifier.size(18.dp),
                             )

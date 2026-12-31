@@ -23,12 +23,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -73,6 +75,7 @@ fun FocusHistoryScreen(
     val dateTimeFormatter = remember { DateTimeFormatter.ofPattern("MM月dd日 HH:mm", Locale.CHINA) }
     val timeOnlyFormatter = remember { DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA) }
     var filterMode by remember { mutableStateOf<FocusMode?>(null) }
+    var pendingClearNoteSessionId by remember { mutableStateOf<Long?>(null) }
 
     val (todayMinutes, weekMinutes, completedCount) = remember(sessions) {
         val today = LocalDate.now(zone)
@@ -303,7 +306,7 @@ fun FocusHistoryScreen(
                                             modifier = Modifier
                                                 .clip(CircleShape)
                                                 .background(colors.danger.copy(alpha = 0.12f))
-                                                .clickable { onClearSessionNote(session.id) }
+                                                .clickable { pendingClearNoteSessionId = session.id }
                                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
@@ -333,6 +336,36 @@ fun FocusHistoryScreen(
 
             item { Spacer(modifier = Modifier.height(24.dp)) }
         }
+    }
+
+    pendingClearNoteSessionId?.let { targetSessionId ->
+        AlertDialog(
+            onDismissRequest = { pendingClearNoteSessionId = null },
+            containerColor = colors.surfaceSolid,
+            title = { Text("清理清心便签？", color = colors.textBright) },
+            text = {
+                Text(
+                    text = "清理后该条专注记录附带的便签文字将被永久删除，且无法恢复（专注时长记录本身仍会保留）。",
+                    color = colors.textSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onClearSessionNote(targetSessionId)
+                        pendingClearNoteSessionId = null
+                        Toast.makeText(context, "已清理该条便签", Toast.LENGTH_SHORT).show()
+                    },
+                ) {
+                    Text("确认清理", color = colors.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClearNoteSessionId = null }) {
+                    Text("取消", color = colors.textSecondary)
+                }
+            },
+        )
     }
 }
 

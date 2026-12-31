@@ -1,10 +1,12 @@
 package com.zenspace.focus.ui.components.vault
 
+import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.view.WindowManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,7 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +62,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,10 +73,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zenspace.focus.domain.model.VaultProgress
@@ -81,20 +87,84 @@ import com.zenspace.focus.ui.theme.ZenTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
+
+/**
+ * 线程安全的 PdfRenderer 封装：
+ * 通过互斥锁串行化 openPage 渲染与 close 释放，避免退出阅读器时与后台 IO 渲染线程竞争崩溃。
+ */
+private class SafePdfRenderer(
+    private val pfd: ParcelFileDescriptor,
+    private val renderer: PdfRenderer,
+) {
+    private val lock = Any()
+
+    @Volatile
+    private var closed = false
+
+    val pageCount: Int = renderer.pageCount
+
+    fun renderPage(pageIndex: Int, targetWidth: Int): Bitmap? = synchronized(lock) {
+        if (closed || pageIndex !in 0 until pageCount) return null
+        runCatching {
+            renderer.openPage(pageIndex).use { page ->
+                val safeWidth = targetWidth.coerceIn(720, 1440)
+                val targetHeight = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * safeWidth)
+                    .roundToInt()
+                    .coerceIn(200, 2880)
+                val bmp = Bitmap.createBitmap(safeWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(android.graphics.Color.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bmp
+            }
+        }.getOrNull()
+    }
+
+    fun close() {
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            runCatching { renderer.close() }
+            runCatching { pfd.close() }
+        }
+    }
+}
+
+private fun clampPdfOffset(raw: Offset, scale: Float, viewport: IntSize): Offset {
+    if (scale <= 1.01f || viewport.width <= 0 || viewport.height <= 0) return Offset.Zero
+    val maxX = ((scale - 1f) * viewport.width) / 2f
+    val maxY = ((scale - 1f) * viewport.height) / 2f
+    return Offset(
+        x = raw.x.coerceIn(-maxX, maxX),
+        y = raw.y.coerceIn(-maxY, maxY),
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PdfVaultViewer(
     item: VaultResourceItem,
     initialProgress: VaultProgress,
+    keepScreenOn: Boolean = true,
     onUpdateProgress: (VaultProgress) -> Unit,
+    onOpenQuickNote: (() -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val colors = ZenTheme.colors
     val isDark = ZenTheme.isDark
 
+    val latestProgress by rememberUpdatedState(initialProgress)
+    val latestOnUpdateProgress by rememberUpdatedState(onUpdateProgress)
+
+    val renderTargetWidth = remember(context) {
+        val screenPx = context.resources.displayMetrics.widthPixels.coerceAtLeast(720)
+        min(1440, (screenPx * 1.35f).roundToInt())
+    }
+
+    var safeRenderer by remember(item.uriString) { mutableStateOf<SafePdfRenderer?>(null) }
     var pageCount by remember(item.uriString) { mutableIntStateOf(0) }
     var currentPage by remember(item.uriString) { mutableIntStateOf(initialProgress.pdfPage.coerceAtLeast(0)) }
     var bitmap by remember(item.uriString) { mutableStateOf<Bitmap?>(null) }
@@ -106,37 +176,67 @@ fun PdfVaultViewer(
     var outlines by remember(item.uriString) { mutableStateOf<List<PdfOutlineItem>>(emptyList()) }
     var outlinesLoaded by remember(item.uriString) { mutableStateOf(false) }
 
+    // 3 页窗口缓存（上一页 / 当前页 / 下一页），既实现瞬间翻页又严格限制内存占用
+    val pageCache = remember(item.uriString) { LinkedHashMap<Int, Bitmap>() }
+
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var scale by remember(currentPage) { mutableFloatStateOf(1f) }
     var offset by remember(currentPage) { mutableStateOf(Offset.Zero) }
     var swipeDragX by remember(currentPage) { mutableFloatStateOf(0f) }
 
-    val rendererHolder = remember(item.uriString) {
-        var pfd: ParcelFileDescriptor? = null
-        var renderer: PdfRenderer? = null
-        runCatching {
-            pfd = context.contentResolver.openFileDescriptor(item.uri, "r")
-            if (pfd != null) {
-                renderer = PdfRenderer(pfd!!)
+    // 阅读时可选保持屏幕常亮
+    DisposableEffect(activity, keepScreenOn) {
+        val window = activity?.window
+        if (keepScreenOn && window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (keepScreenOn && window != null) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    // 在 IO 线程打开 PDF 文件描述符与渲染器，避免打开大 PDF 阻塞主线程
+    LaunchedEffect(item.uriString) {
+        loading = true
+        errorMsg = null
+        val opened = withContext(Dispatchers.IO) {
+            runCatching {
+                val pfd = context.contentResolver.openFileDescriptor(item.uri, "r")
+                    ?: error("无法读取该 PDF 文件")
+                val renderer = try {
+                    PdfRenderer(pfd)
+                } catch (e: Throwable) {
+                    runCatching { pfd.close() }
+                    throw e
+                }
+                SafePdfRenderer(pfd, renderer)
+            }
+        }
+        opened.onSuccess { holder ->
+            safeRenderer = holder
+            pageCount = holder.pageCount
+            if (currentPage >= holder.pageCount && holder.pageCount > 0) {
+                currentPage = holder.pageCount - 1
+            }
+            if (holder.pageCount <= 0) {
+                errorMsg = "该 PDF 文件为空"
+                loading = false
             }
         }.onFailure {
             errorMsg = "无法打开 PDF 文件：${it.localizedMessage ?: "权限或格式异常"}"
+            loading = false
         }
-        pfd to renderer
     }
 
     DisposableEffect(item.uriString) {
-        val renderer = rendererHolder.second
-        if (renderer != null) {
-            pageCount = renderer.pageCount
-            if (currentPage >= pageCount && pageCount > 0) {
-                currentPage = pageCount - 1
-            }
-        } else if (errorMsg == null) {
-            errorMsg = "无法读取该 PDF 文件"
-        }
         onDispose {
-            runCatching { rendererHolder.second?.close() }
-            runCatching { rendererHolder.first?.close() }
+            val holder = safeRenderer
+            safeRenderer = null
+            pageCache.clear()
+            bitmap = null
+            holder?.close()
         }
     }
 
@@ -150,34 +250,53 @@ fun PdfVaultViewer(
         outlinesLoaded = true
     }
 
-    LaunchedEffect(item.uriString, currentPage, pageCount) {
-        val renderer = rendererHolder.second ?: return@LaunchedEffect
+    // 当前页渲染 + 相邻 ±1 页后台预渲染
+    LaunchedEffect(safeRenderer, currentPage, pageCount) {
+        val holder = safeRenderer ?: return@LaunchedEffect
         if (pageCount <= 0) {
             loading = false
             return@LaunchedEffect
         }
         val safePage = currentPage.coerceIn(0, pageCount - 1)
-        loading = true
-        val rendered = withContext(Dispatchers.IO) {
-            runCatching {
-                renderer.openPage(safePage).use { page ->
-                    val targetWidth = 1440
-                    val targetHeight = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * targetWidth)
-                        .roundToInt()
-                        .coerceIn(200, 2880)
-                    val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                    bmp.eraseColor(android.graphics.Color.WHITE)
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    bmp
-                }
-            }.getOrNull()
-        }
-        bitmap = rendered
-        loading = false
-        if (rendered == null) {
-            errorMsg = "第 ${safePage + 1} 页渲染失败"
+
+        // 先命中的缓存页直接零延迟上屏
+        val cached = pageCache[safePage]
+        if (cached != null) {
+            bitmap = cached
+            loading = false
+            latestOnUpdateProgress(latestProgress.copy(pdfPage = safePage))
         } else {
-            onUpdateProgress(initialProgress.copy(pdfPage = safePage))
+            loading = true
+            val rendered = withContext(Dispatchers.IO) {
+                holder.renderPage(safePage, renderTargetWidth)
+            }
+            if (rendered != null) {
+                pageCache[safePage] = rendered
+                bitmap = rendered
+                loading = false
+                latestOnUpdateProgress(latestProgress.copy(pdfPage = safePage))
+            } else {
+                loading = false
+                errorMsg = "第 ${safePage + 1} 页渲染失败"
+                return@LaunchedEffect
+            }
+        }
+
+        // 清理窗口外缓存，严格控制在 ±1 页以内
+        val staleKeys = pageCache.keys.filter { abs(it - safePage) > 1 }
+        staleKeys.forEach { pageCache.remove(it) }
+
+        // 后台静默预渲染下一页与上一页
+        val preloadTargets = listOf(safePage + 1, safePage - 1).filter {
+            it in 0 until pageCount && !pageCache.containsKey(it)
+        }
+        for (targetPage in preloadTargets) {
+            val preBmp = withContext(Dispatchers.IO) {
+                holder.renderPage(targetPage, renderTargetWidth)
+            }
+            if (preBmp != null && abs(targetPage - currentPage) <= 1) {
+                pageCache[targetPage] = preBmp
+            }
         }
     }
 
@@ -200,7 +319,7 @@ fun PdfVaultViewer(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // 顶部栏：返回 + 书名 + 章节目录 + 护眼反色
+        // 顶部栏：返回 + 书名 + 速记便签 + 章节目录 + 护眼反色
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -230,6 +349,15 @@ fun PdfVaultViewer(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onOpenQuickNote != null) {
+                    IconButton(onClick = onOpenQuickNote) {
+                        Icon(
+                            imageVector = Icons.Rounded.EditNote,
+                            contentDescription = "速记便签",
+                            tint = colors.accentStrong,
+                        )
+                    }
+                }
                 IconButton(onClick = { showChaptersSheet = true }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
@@ -247,12 +375,13 @@ fun PdfVaultViewer(
             }
         }
 
-        // 内容画布：未放大时支持单指左右滑动跟手翻页；双指缩放 + 放大后自由平移 + 双击缩放/还原
+        // 内容画布：未放大时支持单指左右滑动跟手翻页；双指缩放 + 边界钳制平移 + 双击定点缩放
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .pointerInput(currentPage, pageCount) {
+                .onSizeChanged { viewportSize = it }
+                .pointerInput(currentPage, pageCount, viewportSize) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
                         var totalDragX = 0f
@@ -267,12 +396,12 @@ fun PdfVaultViewer(
                                 val pan = event.calculatePan()
                                 val newScale = (scale * zoom).coerceIn(1f, 4f)
                                 scale = newScale
-                                offset = if (newScale > 1.01f) offset + pan else Offset.Zero
+                                offset = clampPdfOffset(offset + pan, newScale, viewportSize)
                                 event.changes.forEach { it.consume() }
                             } else if (pressedCount == 1 && !didMultiTouch) {
                                 val pan = event.calculatePan()
                                 if (scale > 1.05f) {
-                                    offset += pan
+                                    offset = clampPdfOffset(offset + pan, scale, viewportSize)
                                     event.changes.forEach { it.consume() }
                                 } else if (abs(pan.x) > 0.5f || abs(totalDragX) > 4f) {
                                     val atEdge = (totalDragX + pan.x > 0f && currentPage <= 0) ||
@@ -298,11 +427,23 @@ fun PdfVaultViewer(
                         }
                     }
                 }
-                .pointerInput(currentPage) {
+                .pointerInput(currentPage, viewportSize) {
                     detectTapGestures(
-                        onDoubleTap = {
-                            scale = if (scale > 1.2f) 1f else 2.2f
-                            offset = Offset.Zero
+                        onDoubleTap = { tapOffset ->
+                            if (scale > 1.2f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                val newScale = 2.2f
+                                val centerX = viewportSize.width / 2f
+                                val centerY = viewportSize.height / 2f
+                                val desired = Offset(
+                                    x = (centerX - tapOffset.x) * (newScale - 1f),
+                                    y = (centerY - tapOffset.y) * (newScale - 1f),
+                                )
+                                scale = newScale
+                                offset = clampPdfOffset(desired, newScale, viewportSize)
+                            }
                             swipeDragX = 0f
                         }
                     )
@@ -487,8 +628,8 @@ fun PdfVaultViewer(
                                 .heightIn(max = 360.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            items(outlines) { entry ->
-                                val isCurrent = outlines.indexOf(entry) == activeOutlineIndex
+                            itemsIndexed(outlines) { index, entry ->
+                                val isCurrent = index == activeOutlineIndex
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

@@ -27,11 +27,29 @@ object FocusRuntimeState {
     private val _state = MutableStateFlow(ActiveFocusUiState())
     val state: StateFlow<ActiveFocusUiState> = _state.asStateFlow()
 
+    /** 资料匣阅读器/视频播放器是否打开（供超禅无障碍放行应用内返回键） */
+    private val _isVaultViewerOpen = MutableStateFlow(false)
+    val isVaultViewerOpen: StateFlow<Boolean> = _isVaultViewerOpen.asStateFlow()
+
+    /** 本地视频播放器是否正在发声播放（供前台服务自动暂停/恢复背景声景） */
+    private val _isVideoPlaying = MutableStateFlow(false)
+    val isVideoPlaying: StateFlow<Boolean> = _isVideoPlaying.asStateFlow()
+
     fun update(transform: (ActiveFocusUiState) -> ActiveFocusUiState) {
         _state.value = transform(_state.value)
     }
 
+    fun setVaultViewerOpen(open: Boolean) {
+        _isVaultViewerOpen.value = open
+    }
+
+    fun setVideoPlaying(playing: Boolean) {
+        _isVideoPlaying.value = playing
+    }
+
     fun clear() {
         _state.value = ActiveFocusUiState()
+        _isVaultViewerOpen.value = false
+        _isVideoPlaying.value = false
     }
 }

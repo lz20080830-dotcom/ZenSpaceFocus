@@ -1,8 +1,9 @@
 package com.zenspace.focus.ui.components.vault
 
+import android.app.Activity
 import android.content.Context
-import android.net.Uri
 import android.util.Xml
+import android.view.WindowManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -14,9 +15,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,20 +32,27 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.TextDecrease
+import androidx.compose.material.icons.rounded.TextIncrease
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,16 +64,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.zenspace.focus.domain.model.VaultCodec
 import com.zenspace.focus.domain.model.VaultProgress
 import com.zenspace.focus.domain.model.VaultResourceItem
 import com.zenspace.focus.ui.theme.ZenTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
-import java.io.File
 import java.net.URLDecoder
 import java.util.zip.ZipFile
+import kotlin.math.roundToInt
 
 private const val EPUB_LOCAL_HOST = "local.epub.zenspace"
 private const val EPUB_BASE_PREFIX = "https://$EPUB_LOCAL_HOST/"
@@ -78,24 +90,73 @@ private data class ParsedEpub(
     val chapters: List<EpubChapter>,
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EpubVaultViewer(
     item: VaultResourceItem,
     initialProgress: VaultProgress,
+    keepScreenOn: Boolean = true,
     onUpdateProgress: (VaultProgress) -> Unit,
+    onOpenQuickNote: (() -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val colors = ZenTheme.colors
+
+    val latestProgress by rememberUpdatedState(initialProgress)
+    val latestOnUpdateProgress by rememberUpdatedState(onUpdateProgress)
 
     var parsedEpub by remember(item.uriString) { mutableStateOf<ParsedEpub?>(null) }
     var currentChapterIndex by remember(item.uriString) {
         mutableIntStateOf(initialProgress.epubChapterIndex.coerceAtLeast(0))
     }
+    var fontSizePx by remember(item.uriString) {
+        mutableIntStateOf(initialProgress.epubFontSizePx.coerceIn(14, 26))
+    }
+    var pendingRestoreFraction by remember(item.uriString) {
+        mutableFloatStateOf(initialProgress.epubScrollFraction.coerceIn(0f, 1f))
+    }
+    var pendingRestoreScrollY by remember(item.uriString) {
+        mutableIntStateOf(initialProgress.epubScrollY.coerceAtLeast(0))
+    }
     var chapterHtml by remember(item.uriString) { mutableStateOf<String?>(null) }
     var loading by remember(item.uriString) { mutableStateOf(true) }
     var errorMsg by remember(item.uriString) { mutableStateOf<String?>(null) }
-    var showTocDialog by remember { mutableStateOf(false) }
+    var showTocSheet by remember { mutableStateOf(false) }
+
+    val webViewHolder = remember(item.uriString) { arrayOfNulls<WebView>(1) }
+    val currentChapterPathState = remember(item.uriString) { arrayOf("") }
+
+    fun captureAndSaveScroll(webView: WebView?, chapterIdx: Int, fontPx: Int) {
+        val wv = webView ?: return
+        val scrollY = wv.scrollY.coerceAtLeast(0)
+        @Suppress("DEPRECATION")
+        val contentPx = (wv.contentHeight * wv.scale).coerceAtLeast(0f)
+        val maxScroll = (contentPx - wv.height).coerceAtLeast(0f)
+        val fraction = if (maxScroll > 1f) (scrollY / maxScroll).coerceIn(0f, 1f) else 0f
+        latestOnUpdateProgress(
+            latestProgress.copy(
+                epubChapterIndex = chapterIdx,
+                epubScrollY = scrollY,
+                epubScrollFraction = fraction,
+                epubFontSizePx = fontPx,
+            )
+        )
+    }
+
+    // 阅读时可选保持屏幕常亮
+    DisposableEffect(activity, keepScreenOn) {
+        val window = activity?.window
+        if (keepScreenOn && window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (keepScreenOn && window != null) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
 
     LaunchedEffect(item.uriString) {
         loading = true
@@ -110,6 +171,8 @@ fun EpubVaultViewer(
                 loading = false
             } else if (currentChapterIndex >= epub.chapters.size) {
                 currentChapterIndex = 0
+                pendingRestoreFraction = 0f
+                pendingRestoreScrollY = 0
             }
         }.onFailure {
             errorMsg = "无法打开 EPUB 文件：${it.localizedMessage ?: "格式异常"}"
@@ -117,8 +180,31 @@ fun EpubVaultViewer(
         }
     }
 
+    // 每 2.5 秒自动记录章内阅读滚动位置
+    LaunchedEffect(item.uriString, currentChapterIndex, fontSizePx) {
+        while (true) {
+            delay(2500L)
+            val wv = webViewHolder[0]
+            if (wv != null && !loading) {
+                captureAndSaveScroll(wv, currentChapterIndex, fontSizePx)
+            }
+        }
+    }
+
     DisposableEffect(item.uriString) {
         onDispose {
+            val wv = webViewHolder[0]
+            if (wv != null) {
+                captureAndSaveScroll(wv, currentChapterIndex, fontSizePx)
+                runCatching {
+                    wv.stopLoading()
+                    wv.loadUrl("about:blank")
+                    wv.clearHistory()
+                    wv.removeAllViews()
+                    wv.destroy()
+                }
+                webViewHolder[0] = null
+            }
             runCatching { parsedEpub?.zipFile?.close() }
         }
     }
@@ -127,21 +213,52 @@ fun EpubVaultViewer(
     val textHex = remember(colors.textPrimary) { String.format("#%06X", 0xFFFFFF and colors.textPrimary.toArgb()) }
     val accentHex = remember(colors.accentStrong) { String.format("#%06X", 0xFFFFFF and colors.accentStrong.toArgb()) }
 
-    LaunchedEffect(parsedEpub, currentChapterIndex, bgHex, textHex, accentHex) {
+    LaunchedEffect(parsedEpub, currentChapterIndex, fontSizePx, bgHex, textHex, accentHex) {
         val epub = parsedEpub ?: return@LaunchedEffect
         if (epub.chapters.isEmpty()) return@LaunchedEffect
         val safeIdx = currentChapterIndex.coerceIn(0, epub.chapters.lastIndex)
+        val chapterPath = epub.chapters[safeIdx].zipEntryPath
+        currentChapterPathState[0] = chapterPath
         loading = true
         val html = withContext(Dispatchers.IO) {
-            val chapterPath = epub.chapters[safeIdx].zipEntryPath
             val raw = epub.zipFile.getEntry(chapterPath)?.let { entry ->
                 epub.zipFile.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
             }.orEmpty()
-            injectOfflineReaderStyle(raw, bgHex, textHex, accentHex)
+            injectOfflineReaderStyle(raw, bgHex, textHex, accentHex, fontSizePx)
         }
         chapterHtml = html
         loading = false
-        onUpdateProgress(initialProgress.copy(epubChapterIndex = safeIdx))
+        latestOnUpdateProgress(
+            latestProgress.copy(
+                epubChapterIndex = safeIdx,
+                epubFontSizePx = fontSizePx,
+            )
+        )
+    }
+
+    val switchChapter: (Int) -> Unit = { newIndex ->
+        val total = parsedEpub?.chapters?.size ?: 0
+        if (total > 0) {
+            val safe = newIndex.coerceIn(0, total - 1)
+            if (safe != currentChapterIndex) {
+                pendingRestoreFraction = 0f
+                pendingRestoreScrollY = 0
+                currentChapterIndex = safe
+            }
+        }
+    }
+
+    val adjustFontSize: (Int) -> Unit = { delta ->
+        val wv = webViewHolder[0]
+        if (wv != null) {
+            @Suppress("DEPRECATION")
+            val contentPx = (wv.contentHeight * wv.scale).coerceAtLeast(0f)
+            val maxScroll = (contentPx - wv.height).coerceAtLeast(0f)
+            if (maxScroll > 1f) {
+                pendingRestoreFraction = (wv.scrollY / maxScroll).coerceIn(0f, 1f)
+            }
+        }
+        fontSizePx = (fontSizePx + delta).coerceIn(14, 26)
     }
 
     Column(
@@ -151,12 +268,12 @@ fun EpubVaultViewer(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // 顶部栏
+        // 顶部栏：返回 + 章节名 + 速记便签 + 字号调节 + 目录
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.surfaceSolid)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -177,8 +294,29 @@ fun EpubVaultViewer(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = { showTocDialog = true }) {
-                Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = "目录", tint = colors.textPrimary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onOpenQuickNote != null) {
+                    IconButton(onClick = onOpenQuickNote) {
+                        Icon(
+                            imageVector = Icons.Rounded.EditNote,
+                            contentDescription = "速记便签",
+                            tint = colors.accentStrong,
+                        )
+                    }
+                }
+                IconButton(onClick = { adjustFontSize(-2) }) {
+                    Icon(Icons.Rounded.TextDecrease, contentDescription = "缩小字号", tint = colors.textSecondary)
+                }
+                IconButton(onClick = { adjustFontSize(+2) }) {
+                    Icon(Icons.Rounded.TextIncrease, contentDescription = "增大字号", tint = colors.textSecondary)
+                }
+                IconButton(onClick = { showTocSheet = true }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                        contentDescription = "目录",
+                        tint = colors.textPrimary,
+                    )
+                }
             }
         }
 
@@ -217,6 +355,7 @@ fun EpubVaultViewer(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
                             WebView(ctx).apply {
+                                webViewHolder[0] = this
                                 setBackgroundColor(colors.background.toArgb())
                                 settings.apply {
                                     blockNetworkLoads = true
@@ -229,18 +368,51 @@ fun EpubVaultViewer(
                                     displayZoomControls = false
                                 }
                                 webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        val wv = view ?: return
+                                        val frac = pendingRestoreFraction
+                                        val savedY = pendingRestoreScrollY
+                                        if (frac > 0.005f || savedY > 0) {
+                                            pendingRestoreFraction = 0f
+                                            pendingRestoreScrollY = 0
+                                            wv.postDelayed(
+                                                {
+                                                    @Suppress("DEPRECATION")
+                                                    val contentPx = (wv.contentHeight * wv.scale).coerceAtLeast(0f)
+                                                    val maxScroll = (contentPx - wv.height).coerceAtLeast(0f)
+                                                    val targetY = if (frac > 0.005f && maxScroll > 1f) {
+                                                        (maxScroll * frac).roundToInt()
+                                                    } else {
+                                                        savedY
+                                                    }
+                                                    if (targetY > 0) {
+                                                        wv.scrollTo(0, targetY)
+                                                    }
+                                                },
+                                                120L,
+                                            )
+                                        }
+                                    }
+
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView?,
                                         request: WebResourceRequest?,
                                     ): Boolean {
                                         val reqUri = request?.url ?: return true
                                         if (reqUri.host == EPUB_LOCAL_HOST) {
-                                            val targetPath = reqUri.path?.trimStart('/') ?: return true
+                                            val targetPath = normalizeZipPath(reqUri.path?.trimStart('/') ?: "")
+                                            // 放行当前章节内部的脚注/锚点跳转（如 #note1）
+                                            if (targetPath.equals(currentChapterPathState[0], ignoreCase = true) &&
+                                                !reqUri.fragment.isNullOrBlank()
+                                            ) {
+                                                return false
+                                            }
                                             val matchedIdx = epub.chapters.indexOfFirst {
                                                 it.zipEntryPath.equals(targetPath, ignoreCase = true)
                                             }
                                             if (matchedIdx >= 0) {
-                                                currentChapterIndex = matchedIdx
+                                                switchChapter(matchedIdx)
                                             }
                                         }
                                         // 拦截一切外部链接与跳转
@@ -281,8 +453,9 @@ fun EpubVaultViewer(
                             }
                         },
                         update = { webView ->
+                            webViewHolder[0] = webView
                             webView.setBackgroundColor(colors.background.toArgb())
-                            val tag = "$safeIdx|$bgHex|$textHex"
+                            val tag = "$safeIdx|$fontSizePx|$bgHex|$textHex"
                             if (webView.tag != tag) {
                                 webView.tag = tag
                                 webView.loadDataWithBaseURL(baseUrl, chapterHtml ?: "", "text/html", "UTF-8", null)
@@ -305,7 +478,7 @@ fun EpubVaultViewer(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedButton(
-                onClick = { if (currentChapterIndex > 0) currentChapterIndex-- },
+                onClick = { switchChapter(currentChapterIndex - 1) },
                 enabled = currentChapterIndex > 0,
                 shape = CircleShape,
             ) {
@@ -317,10 +490,14 @@ fun EpubVaultViewer(
                 text = if (totalChapters > 0) "${currentChapterIndex + 1} / $totalChapters" else "0 / 0",
                 color = colors.accentStrong,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { showTocSheet = true }
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
             )
 
             OutlinedButton(
-                onClick = { if (currentChapterIndex < totalChapters - 1) currentChapterIndex++ },
+                onClick = { switchChapter(currentChapterIndex + 1) },
                 enabled = currentChapterIndex < totalChapters - 1,
                 shape = CircleShape,
             ) {
@@ -330,17 +507,31 @@ fun EpubVaultViewer(
         }
     }
 
-    if (showTocDialog) {
+    if (showTocSheet) {
         val chapters = parsedEpub?.chapters.orEmpty()
-        AlertDialog(
-            onDismissRequest = { showTocDialog = false },
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showTocSheet = false },
+            sheetState = sheetState,
             containerColor = colors.surfaceSolid,
-            title = { Text("目录（${chapters.size}）", color = colors.textBright) },
-            text = {
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp),
+            ) {
+                Text(
+                    text = "目录（${chapters.size}）",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textBright,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(340.dp),
+                        .heightIn(max = 380.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     itemsIndexed(chapters) { index, ch ->
@@ -351,8 +542,8 @@ fun EpubVaultViewer(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (selected) colors.accent.copy(alpha = 0.16f) else colors.surfaceElevated)
                                 .clickable {
-                                    currentChapterIndex = index
-                                    showTocDialog = false
+                                    switchChapter(index)
+                                    showTocSheet = false
                                 }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
@@ -367,30 +558,14 @@ fun EpubVaultViewer(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showTocDialog = false }) {
-                    Text("关闭", color = colors.accent)
-                }
-            },
-        )
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+        }
     }
 }
 
 private fun loadEpubFromUri(context: Context, item: VaultResourceItem): ParsedEpub {
-    val dir = File(context.cacheDir, "vault_epub").apply { mkdirs() }
-    val target = File(dir, "${item.uriString.hashCode()}.epub")
-    context.contentResolver.openInputStream(item.uri)?.use { input ->
-        target.outputStream().use { output ->
-            val buffer = ByteArray(32 * 1024)
-            while (true) {
-                val read = input.read(buffer)
-                if (read <= 0) break
-                output.write(buffer, 0, read)
-            }
-        }
-    } ?: error("无法打开 EPUB 文件流")
-
+    val target = VaultCodec.prepareCachedVaultFile(context, "vault_epub", "epub", item)
     val zip = ZipFile(target)
     val opfPath = parseContainerOpfPath(zip) ?: error("找不到 META-INF/container.xml 中的 OPF 路径")
     val opfDir = opfPath.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
@@ -418,9 +593,9 @@ private fun parseContainerOpfPath(zip: ZipFile): String? {
 
 private fun parseOpfChapters(zip: ZipFile, opfPath: String, opfDir: String): List<EpubChapter> {
     val manifestHrefs = LinkedHashMap<String, String>()
-    val manifestMediaTypes = LinkedHashMap<String, String>()
     val spineIds = ArrayList<String>()
     var ncxId: String? = null
+    var navPath: String? = null
 
     val opfEntry = zip.getEntry(opfPath) ?: return emptyList()
     zip.getInputStream(opfEntry).use { input ->
@@ -435,12 +610,15 @@ private fun parseOpfChapters(zip: ZipFile, opfPath: String, opfDir: String): Lis
                         val id = parser.getAttributeValue(null, "id")
                         val href = parser.getAttributeValue(null, "href")
                         val mediaType = parser.getAttributeValue(null, "media-type") ?: ""
+                        val properties = parser.getAttributeValue(null, "properties") ?: ""
                         if (!id.isNullOrBlank() && !href.isNullOrBlank()) {
                             val resolved = normalizeZipPath(opfDir + decodePathSafe(href))
                             manifestHrefs[id] = resolved
-                            manifestMediaTypes[id] = mediaType
                             if (mediaType.contains("dtbncx", ignoreCase = true)) {
                                 ncxId = id
+                            }
+                            if (properties.split(' ').any { it.equals("nav", ignoreCase = true) }) {
+                                navPath = resolved
                             }
                         }
                     }
@@ -460,16 +638,84 @@ private fun parseOpfChapters(zip: ZipFile, opfPath: String, opfDir: String): Lis
         }
     }
 
+    // 同时兼容 EPUB 3 nav.xhtml 目录与 EPUB 2 toc.ncx 目录
+    val navTitles = navPath?.let { path ->
+        val dir = path.substringBeforeLast('/', "").let { d -> if (d.isEmpty()) "" else "$d/" }
+        parseNavTitles(zip, path, dir)
+    }.orEmpty()
+
     val ncxTitles = ncxId?.let { manifestHrefs[it] }?.let { ncxPath ->
-        parseNcxTitles(zip, ncxPath, ncxPath.substringBeforeLast('/', "").let { d -> if (d.isEmpty()) "" else "$d/" })
+        val dir = ncxPath.substringBeforeLast('/', "").let { d -> if (d.isEmpty()) "" else "$d/" }
+        parseNcxTitles(zip, ncxPath, dir)
     }.orEmpty()
 
     return spineIds.mapIndexedNotNull { index, idref ->
         val path = manifestHrefs[idref] ?: return@mapIndexedNotNull null
-        val title = ncxTitles[path]
+        val title = navTitles[path]
+            ?: ncxTitles[path]
             ?: "第 ${index + 1} 节"
         EpubChapter(title = title, zipEntryPath = path)
     }
+}
+
+/** 解析 EPUB 3 标准的 nav.xhtml 目录（`<nav epub:type="toc">` 内的 `<a href="...">`） */
+private fun parseNavTitles(zip: ZipFile, navPath: String, navDir: String): Map<String, String> {
+    val entry = zip.getEntry(navPath) ?: return emptyMap()
+    val titles = LinkedHashMap<String, String>()
+    runCatching {
+        zip.getInputStream(entry).use { input ->
+            val parser = Xml.newPullParser()
+            parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+            parser.setInput(input, "UTF-8")
+            var inTocNav = false
+            var anyNavCaptured = false
+            var currentHref: String? = null
+            val textBuf = StringBuilder()
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        val tag = parser.name.lowercase()
+                        if (tag == "nav") {
+                            val epubType = parser.getAttributeValue(null, "epub:type")
+                                ?: parser.getAttributeValue(null, "type")
+                                ?: ""
+                            if (epubType.contains("toc", ignoreCase = true) || (!anyNavCaptured && epubType.isBlank())) {
+                                inTocNav = true
+                            }
+                        } else if (inTocNav && tag == "a") {
+                            currentHref = parser.getAttributeValue(null, "href")?.substringBefore('#')
+                            textBuf.setLength(0)
+                        }
+                    }
+                    XmlPullParser.TEXT -> {
+                        if (inTocNav && currentHref != null) {
+                            textBuf.append(parser.text)
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        val tag = parser.name.lowercase()
+                        if (tag == "a" && inTocNav && currentHref != null) {
+                            val label = textBuf.toString().replace(Regex("\\s+"), " ").trim()
+                            val href = currentHref!!.trim()
+                            if (href.isNotBlank() && label.isNotBlank()) {
+                                val resolved = normalizeZipPath(navDir + decodePathSafe(href))
+                                titles.putIfAbsent(resolved, label)
+                            }
+                            currentHref = null
+                        } else if (tag == "nav" && inTocNav) {
+                            inTocNav = false
+                            if (titles.isNotEmpty()) {
+                                anyNavCaptured = true
+                            }
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+    }
+    return titles
 }
 
 private fun parseNcxTitles(zip: ZipFile, ncxPath: String, ncxDir: String): Map<String, String> {
@@ -515,13 +761,20 @@ private fun parseNcxTitles(zip: ZipFile, ncxPath: String, ncxDir: String): Map<S
     return titles
 }
 
-private fun injectOfflineReaderStyle(rawHtml: String, bgHex: String, textHex: String, accentHex: String): String {
+private fun injectOfflineReaderStyle(
+    rawHtml: String,
+    bgHex: String,
+    textHex: String,
+    accentHex: String,
+    fontSizePx: Int,
+): String {
+    val safeSize = fontSizePx.coerceIn(14, 26)
     val styleBlock = """
         <style>
         html, body {
             background-color: $bgHex !important;
             color: $textHex !important;
-            font-size: 17px !important;
+            font-size: ${safeSize}px !important;
             line-height: 1.72 !important;
             padding: 12px 14px !important;
             margin: 0 !important;

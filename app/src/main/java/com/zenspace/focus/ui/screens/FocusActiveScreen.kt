@@ -1,6 +1,7 @@
 package com.zenspace.focus.ui.screens
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.Editable
@@ -9,6 +10,7 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
@@ -57,9 +59,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +95,7 @@ import com.zenspace.focus.domain.model.VaultFileType
 import com.zenspace.focus.domain.model.VaultProgress
 import com.zenspace.focus.domain.model.VaultResourceItem
 import com.zenspace.focus.service.ActiveFocusUiState
+import com.zenspace.focus.service.FocusRuntimeState
 import com.zenspace.focus.ui.components.AmbientSoundSheet
 import com.zenspace.focus.ui.components.vault.EpubVaultViewer
 import com.zenspace.focus.ui.components.vault.PdfVaultViewer
@@ -98,6 +103,7 @@ import com.zenspace.focus.ui.components.vault.TxtVaultViewer
 import com.zenspace.focus.ui.components.vault.VaultBottomSheet
 import com.zenspace.focus.ui.components.vault.VideoVaultViewer
 import com.zenspace.focus.ui.theme.ZenTheme
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
 
@@ -127,7 +133,7 @@ fun FocusActiveScreen(
     val themeId = ZenTheme.themeId
     val isDark = ZenTheme.isDark
     val isSuperZen = activeState.mode == FocusMode.SUPER_ZEN
-    val noteEnabled = isSuperZen && activeState.plannedDurationMin >= 60
+    val noteEnabled = prefs.noteUnlockPolicy.isUnlocked(activeState.mode, activeState.plannedDurationMin)
     val accentColor = if (isSuperZen) colors.amber else colors.accentStrong
 
     val currentSound = remember(context, prefs.ambientTrackId) {
@@ -139,7 +145,44 @@ fun FocusActiveScreen(
     var showAmbientSheet by remember { mutableStateOf(false) }
     var showSpaceAppsSheet by remember { mutableStateOf(false) }
     var showVaultSheet by remember { mutableStateOf(false) }
+    var showQuickNoteSheet by remember { mutableStateOf(false) }
     var openedResource by remember { mutableStateOf<VaultResourceItem?>(null) }
+
+    // 便签采用本地态主导 + 400ms 防抖落盘，消除每敲一字写磁盘与中文输入法回流跳光标问题
+    var localNoteText by remember(activeState.sessionId) { mutableStateOf(activeNoteText) }
+    var hasSyncedExternalNote by remember(activeState.sessionId) { mutableStateOf(activeNoteText.isNotEmpty()) }
+    var lastPersistedNote by remember(activeState.sessionId) { mutableStateOf(activeNoteText) }
+    val latestOnNoteTextChange by rememberUpdatedState(onNoteTextChange)
+
+    LaunchedEffect(activeState.sessionId, activeNoteText) {
+        if (!hasSyncedExternalNote && localNoteText.isEmpty() && activeNoteText.isNotEmpty()) {
+            localNoteText = activeNoteText
+            lastPersistedNote = activeNoteText
+            hasSyncedExternalNote = true
+        }
+    }
+
+    LaunchedEffect(activeState.sessionId, localNoteText) {
+        if (localNoteText == lastPersistedNote) return@LaunchedEffect
+        delay(400L)
+        lastPersistedNote = localNoteText
+        latestOnNoteTextChange(localNoteText)
+    }
+
+    DisposableEffect(activeState.sessionId) {
+        onDispose {
+            if (localNoteText != lastPersistedNote) {
+                lastPersistedNote = localNoteText
+                latestOnNoteTextChange(localNoteText)
+            }
+            FocusRuntimeState.setVaultViewerOpen(false)
+        }
+    }
+
+    // 通知无障碍服务当前是否处于资料阅读器/速记抽屉中，以便在超禅期间放行应用内系统返回键
+    LaunchedEffect(openedResource, showQuickNoteSheet) {
+        FocusRuntimeState.setVaultViewerOpen(openedResource != null || showQuickNoteSheet)
+    }
 
     val allowedAppShortcuts = remember(activeState.allowedPackages, isSuperZen) {
         if (isSuperZen) {
@@ -179,10 +222,16 @@ fun FocusActiveScreen(
         }
     }
 
-    // 返回键：打开资料阅读器/播放器时先关闭阅读器，超禅期间其余情况吞掉返回事件
-    BackHandler(enabled = openedResource != null || isSuperZen) {
-        if (openedResource != null) {
-            openedResource = null
+    // 返回键：先关闭速记抽屉，再关闭资料阅读器/播放器，超禅期间其余情况吞掉返回事件
+    BackHandler(enabled = showQuickNoteSheet || openedResource != null || isSuperZen) {
+        when {
+            showQuickNoteSheet -> {
+                hideSoftKeyboard(context)
+                showQuickNoteSheet = false
+            }
+            openedResource != null -> {
+                openedResource = null
+            }
         }
     }
 
@@ -230,9 +279,18 @@ fun FocusActiveScreen(
 
         if (noteEnabled) {
             val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+            LaunchedEffect(pagerState.currentPage) {
+                if (pagerState.currentPage == 0) {
+                    hideSoftKeyboard(context)
+                    if (localNoteText != lastPersistedNote) {
+                        lastPersistedNote = localNoteText
+                        latestOnNoteTextChange(localNoteText)
+                    }
+                }
+            }
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = openedResource == null && !showVaultSheet && !showAmbientSheet,
+                userScrollEnabled = openedResource == null && !showVaultSheet && !showAmbientSheet && !showQuickNoteSheet,
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
                 if (page == 0) {
@@ -260,9 +318,9 @@ fun FocusActiveScreen(
                     )
                 } else {
                     SuperZenNotePadPage(
-                        noteText = activeNoteText,
+                        noteText = localNoteText,
                         remainingMs = activeState.remainingMs,
-                        onNoteTextChange = onNoteTextChange,
+                        onNoteTextChange = { localNoteText = it },
                     )
                 }
             }
@@ -291,32 +349,46 @@ fun FocusActiveScreen(
             )
         }
 
-        // 全屏资料查看器覆盖层（纯离线、无外链跳转）
+        // 全屏资料查看器覆盖层（纯离线、无外链跳转；若便签已解锁则提供顶栏速记入口）
         openedResource?.let { res ->
             val progress = prefs.vaultProgressMap[res.uriString] ?: VaultProgress()
+            val openQuickNoteCallback: (() -> Unit)? = if (noteEnabled) {
+                { showQuickNoteSheet = true }
+            } else {
+                null
+            }
             when (res.fileType) {
                 VaultFileType.PDF -> PdfVaultViewer(
                     item = res,
                     initialProgress = progress,
+                    keepScreenOn = prefs.readerKeepScreenOn,
                     onUpdateProgress = { onUpdateVaultProgress(res.uriString, it) },
+                    onOpenQuickNote = openQuickNoteCallback,
                     onClose = { openedResource = null },
                 )
                 VaultFileType.TXT -> TxtVaultViewer(
                     item = res,
                     initialProgress = progress,
+                    keepScreenOn = prefs.readerKeepScreenOn,
                     onUpdateProgress = { onUpdateVaultProgress(res.uriString, it) },
+                    onOpenQuickNote = openQuickNoteCallback,
                     onClose = { openedResource = null },
                 )
                 VaultFileType.EPUB -> EpubVaultViewer(
                     item = res,
                     initialProgress = progress,
+                    keepScreenOn = prefs.readerKeepScreenOn,
                     onUpdateProgress = { onUpdateVaultProgress(res.uriString, it) },
+                    onOpenQuickNote = openQuickNoteCallback,
                     onClose = { openedResource = null },
                 )
                 VaultFileType.VIDEO -> VideoVaultViewer(
                     item = res,
                     initialProgress = progress,
+                    isSuperZen = isSuperZen,
+                    keepScreenOn = prefs.readerKeepScreenOn,
                     onUpdateProgress = { onUpdateVaultProgress(res.uriString, it) },
+                    onOpenQuickNote = openQuickNoteCallback,
                     onClose = { openedResource = null },
                 )
             }
@@ -372,6 +444,44 @@ fun FocusActiveScreen(
             },
             onDismiss = { showVaultSheet = false },
         )
+    }
+
+    if (showQuickNoteSheet && noteEnabled) {
+        val quickNoteSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                hideSoftKeyboard(context)
+                if (localNoteText != lastPersistedNote) {
+                    lastPersistedNote = localNoteText
+                    latestOnNoteTextChange(localNoteText)
+                }
+                showQuickNoteSheet = false
+            },
+            sheetState = quickNoteSheetState,
+            containerColor = colors.surfaceSolid,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 340.dp, max = 520.dp)
+                    .navigationBarsPadding(),
+            ) {
+                SuperZenNotePadPage(
+                    noteText = localNoteText,
+                    remainingMs = activeState.remainingMs,
+                    onNoteTextChange = { localNoteText = it },
+                    compactHeader = true,
+                    onCloseQuickDrawer = {
+                        hideSoftKeyboard(context)
+                        if (localNoteText != lastPersistedNote) {
+                            lastPersistedNote = localNoteText
+                            latestOnNoteTextChange(localNoteText)
+                        }
+                        showQuickNoteSheet = false
+                    },
+                )
+            }
+        }
     }
 
     if (showSpaceAppsSheet && !isSuperZen) {
@@ -725,21 +835,36 @@ private fun FocusCountdownContent(
     }
 }
 
+private fun hideSoftKeyboard(context: Context) {
+    runCatching {
+        val activity = context as? Activity ?: return
+        val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        val token = activity.currentFocus?.windowToken ?: activity.window?.decorView?.windowToken ?: return
+        imm.hideSoftInputFromWindow(token, 0)
+    }
+}
+
 @Composable
 private fun SuperZenNotePadPage(
     noteText: String,
     remainingMs: Long,
     onNoteTextChange: (String) -> Unit,
+    compactHeader: Boolean = false,
+    onCloseQuickDrawer: (() -> Unit)? = null,
 ) {
     val colors = ZenTheme.colors
     val textColorInt = colors.textPrimary.toArgb()
     val hintColorInt = colors.textFaint.toArgb()
+    val latestOnNoteTextChange by rememberUpdatedState(onNoteTextChange)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .imePadding()
-            .padding(horizontal = 24.dp, vertical = 42.dp),
+            .padding(
+                horizontal = if (compactHeader) 18.dp else 24.dp,
+                vertical = if (compactHeader) 8.dp else 42.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // 顶部素纸标题与剩余时间
@@ -758,25 +883,35 @@ private fun SuperZenNotePadPage(
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
                     Text(
-                        text = "清心便签",
+                        text = if (compactHeader) "清心速记" else "清心便签",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textBright,
                     )
                     Text(
-                        text = "写下挂念之事，安心回到当下 · 右滑返回倒计时 →",
+                        text = if (compactHeader) {
+                            "随时记下灵感，关闭即回到阅读/视频"
+                        } else {
+                            "写下挂念之事，安心回到当下 · 右滑返回倒计时 →"
+                        },
                         fontSize = 11.5.sp,
                         color = colors.textSecondary,
                     )
                 }
             }
 
-            Text(
-                text = DurationDialMapper.formatRemainingMillis(remainingMs),
-                fontSize = 13.sp,
-                color = colors.amber,
-                fontWeight = FontWeight.Medium,
-            )
+            if (onCloseQuickDrawer != null) {
+                TextButton(onClick = onCloseQuickDrawer) {
+                    Text("完成", color = colors.accentStrong, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                Text(
+                    text = DurationDialMapper.formatRemainingMillis(remainingMs),
+                    fontSize = 13.sp,
+                    color = colors.amber,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
 
         // 素纸输入区：使用原生 EditText 以确保应用 IME_FLAG_NO_EXTRACT_UI 等输入法工具栏限制
@@ -808,6 +943,7 @@ private fun SuperZenNotePadPage(
                         setLineSpacing(0f, 1.45f)
                         setTextColor(textColorInt)
                         setHintTextColor(hintColorInt)
+                        tag = false // isProgrammaticUpdate 标志，防止外部同步回环
                         setText(noteText)
                         setSelection(noteText.length)
                         addTextChangedListener(
@@ -815,8 +951,9 @@ private fun SuperZenNotePadPage(
                                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                                 override fun afterTextChanged(s: Editable?) {
+                                    if (tag == true) return
                                     val updated = s?.toString() ?: ""
-                                    onNoteTextChange(updated)
+                                    latestOnNoteTextChange(updated)
                                 }
                             }
                         )
@@ -825,10 +962,12 @@ private fun SuperZenNotePadPage(
                 update = { editText ->
                     editText.setTextColor(textColorInt)
                     editText.setHintTextColor(hintColorInt)
-                    if (editText.text?.toString() != noteText) {
-                        val sel = noteText.length
+                    // 仅在输入框未获焦时同步外部状态，绝不打断中文拼音输入法的 composing 态与光标位置
+                    if (!editText.isFocused && editText.text?.toString() != noteText) {
+                        editText.tag = true
                         editText.setText(noteText)
-                        editText.setSelection(sel)
+                        editText.setSelection(noteText.length)
+                        editText.tag = false
                     }
                 },
             )
@@ -840,7 +979,7 @@ private fun SuperZenNotePadPage(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "已自动暂存 · 进程重启可恢复",
+                text = "已自动防抖暂存 · 进程重启可恢复",
                 fontSize = 11.5.sp,
                 color = colors.textFaint,
             )

@@ -23,6 +23,7 @@ import com.zenspace.focus.data.prefs.ActiveSessionSnapshot
 import com.zenspace.focus.domain.model.DurationDialMapper
 import com.zenspace.focus.domain.model.FocusMode
 import com.zenspace.focus.domain.model.SoundLibrary
+import com.zenspace.focus.domain.model.VaultCodec
 import com.zenspace.focus.shizuku.AccessibilityRepairResult
 import com.zenspace.focus.shizuku.ShizukuStatus
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,7 +81,8 @@ class FocusForegroundService : Service() {
                 val mode = FocusMode.fromNameOrDefault(intent.getStringExtra(EXTRA_MODE))
                 val durationMin = intent.getIntExtra(EXTRA_DURATION_MIN, 25).coerceIn(1, 72 * 60)
                 val spaceId = intent.getLongExtra(EXTRA_SPACE_ID, -1L).takeIf { it > 0L }
-                startForegroundSafe(buildNotification("${mode.displayName}进行中", durationMin * 60_000L))
+                val approxEndTs = System.currentTimeMillis() + durationMin * 60_000L
+                startForegroundSafe(buildNotification("${mode.displayName}进行中", durationMin * 60_000L, approxEndTs))
                 serviceScope.launch {
                     beginNewSession(mode, durationMin, spaceId)
                 }
@@ -90,7 +93,7 @@ class FocusForegroundService : Service() {
                 val spaceId = intent.getLongExtra(EXTRA_SPACE_ID, -1L).takeIf { it > 0L }
                 val isNightAutoZen = intent.getBooleanExtra(EXTRA_IS_NIGHT_AUTO_ZEN, false)
                 val remaining = (endTs - System.currentTimeMillis()).coerceAtLeast(60_000L)
-                startForegroundSafe(buildNotification("${mode.displayName}进行中", remaining))
+                startForegroundSafe(buildNotification("${mode.displayName}进行中", remaining, endTs))
                 serviceScope.launch {
                     beginNewSessionUntil(mode, endTs, spaceId, isNightAutoZen)
                 }
@@ -236,10 +239,13 @@ class FocusForegroundService : Service() {
     private fun startObservingAmbientSettings() {
         ambientObserveJob?.cancel()
         ambientObserveJob = serviceScope.launch {
-            app.repository.prefs.userPrefsFlow.collect { prefs ->
+            combine(
+                app.repository.prefs.userPrefsFlow,
+                FocusRuntimeState.isVideoPlaying,
+            ) { prefs, videoPlaying -> prefs to videoPlaying }.collect { (prefs, videoPlaying) ->
                 val soundItem = SoundLibrary.findByIdOrDefault(this@FocusForegroundService, prefs.ambientTrackId)
                 audioPlayer.applyConfig(
-                    enabled = prefs.ambientEnabled,
+                    enabled = prefs.ambientEnabled && !videoPlaying,
                     track = soundItem,
                     volume = prefs.ambientVolume,
                     speed = prefs.speedForTrack(soundItem.id),
@@ -251,7 +257,14 @@ class FocusForegroundService : Service() {
     private fun startCountdownLoop(snapshot: ActiveSessionSnapshot) {
         tickerJob?.cancel()
         var tickCount = 0
+        var lastNotifiedMinute = -1L
         tickerJob = serviceScope.launch {
+            // 启动瞬间同步一次原生系统倒计时通知，此后按分钟节流刷新以降低长时间超禅功耗
+            val initialRemaining = (snapshot.endTimestampMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            if (initialRemaining > 0L) {
+                updateNotification("${snapshot.mode.displayName}进行中", initialRemaining, snapshot.endTimestampMs)
+                lastNotifiedMinute = initialRemaining / 60_000L
+            }
             while (isActive) {
                 val now = System.currentTimeMillis()
                 val remaining = snapshot.endTimestampMs - now
@@ -264,7 +277,11 @@ class FocusForegroundService : Service() {
                     break
                 }
                 FocusRuntimeState.update { it.copy(remainingMs = remaining) }
-                updateNotification("${snapshot.mode.displayName}进行中", remaining)
+                val currentMinute = remaining / 60_000L
+                if (currentMinute != lastNotifiedMinute) {
+                    lastNotifiedMinute = currentMinute
+                    updateNotification("${snapshot.mode.displayName}进行中", remaining, snapshot.endTimestampMs)
+                }
 
                 // 每 5 秒巡检一次无障碍真实绑定态，防 vivo 后台悄悄回收无障碍
                 if (tickCount % 5 == 0) {
@@ -433,6 +450,15 @@ class FocusForegroundService : Service() {
                 }.onFailure {
                     Log.w(TAG, "Failed to persist finished session", it)
                 }
+
+                // 专注结束后自动清理资料匣本地临时缓存（vault_txt / vault_epub）
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        VaultCodec.cleanVaultCaches(applicationContext)
+                    }
+                }.onFailure {
+                    Log.w(TAG, "Failed to clean vault cache", it)
+                }
             } finally {
                 FocusRuntimeState.clear()
                 isCompleting.set(false)
@@ -484,12 +510,12 @@ class FocusForegroundService : Service() {
         }
     }
 
-    private fun updateNotification(title: String, remainingMs: Long) {
+    private fun updateNotification(title: String, remainingMs: Long, endTimestampMs: Long = 0L) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        nm.notify(NOTIFICATION_ID, buildNotification(title, remainingMs))
+        nm.notify(NOTIFICATION_ID, buildNotification(title, remainingMs, endTimestampMs))
     }
 
-    private fun buildNotification(title: String, remainingMs: Long): Notification {
+    private fun buildNotification(title: String, remainingMs: Long, endTimestampMs: Long = 0L): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
         }
@@ -499,12 +525,12 @@ class FocusForegroundService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val contentText = if (remainingMs > 0L) {
-            "剩余时间 ${DurationDialMapper.formatRemainingMillis(remainingMs)}"
-        } else {
-            "正在同步计时…"
+        val contentText = when {
+            remainingMs >= 60_000L -> "专注守护中 · 剩余约 ${(remainingMs + 59_999L) / 60_000L} 分钟"
+            remainingMs > 0L -> "专注守护中 · 剩余不足 1 分钟"
+            else -> "正在同步计时…"
         }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_zen_notification)
             .setContentTitle(title)
             .setContentText(contentText)
@@ -513,7 +539,14 @@ class FocusForegroundService : Service() {
             .setSilent(true)
             .setContentIntent(pendingIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+        if (endTimestampMs > System.currentTimeMillis()) {
+            builder
+                .setWhen(endTimestampMs)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+        }
+        return builder.build()
     }
 
     private fun createNotificationChannels() {
