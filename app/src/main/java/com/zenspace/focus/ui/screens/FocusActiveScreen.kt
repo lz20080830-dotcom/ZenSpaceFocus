@@ -14,7 +14,13 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,19 +69,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +109,7 @@ import com.zenspace.focus.domain.model.VaultResourceItem
 import com.zenspace.focus.service.ActiveFocusUiState
 import com.zenspace.focus.service.FocusRuntimeState
 import com.zenspace.focus.ui.components.AmbientSoundSheet
+import com.zenspace.focus.ui.components.zenBounceClickable
 import com.zenspace.focus.ui.components.vault.EpubVaultViewer
 import com.zenspace.focus.ui.components.vault.PdfVaultViewer
 import com.zenspace.focus.ui.components.vault.TxtVaultViewer
@@ -104,6 +117,10 @@ import com.zenspace.focus.ui.components.vault.VaultBottomSheet
 import com.zenspace.focus.ui.components.vault.VideoVaultViewer
 import com.zenspace.focus.ui.theme.ZenTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 
@@ -279,6 +296,7 @@ fun FocusActiveScreen(
 
         if (noteEnabled) {
             val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+            val pagerScope = rememberCoroutineScope()
             LaunchedEffect(pagerState.currentPage) {
                 if (pagerState.currentPage == 0) {
                     hideSoftKeyboard(context)
@@ -304,6 +322,9 @@ fun FocusActiveScreen(
                         allowedAppsCount = allowedAppShortcuts.size,
                         currentSoundName = currentSound.displayName,
                         currentSpeed = currentSpeed,
+                        onOpenNotepadPage = {
+                            pagerScope.launch { pagerState.animateScrollToPage(1) }
+                        },
                         onOpenSpaceApps = { showSpaceAppsSheet = true },
                         onOpenVault = { showVaultSheet = true },
                         onOpenAmbient = { showAmbientSheet = true },
@@ -619,6 +640,7 @@ private fun FocusCountdownContent(
     allowedAppsCount: Int,
     currentSoundName: String,
     currentSpeed: Float,
+    onOpenNotepadPage: (() -> Unit)? = null,
     onOpenSpaceApps: () -> Unit,
     onOpenVault: () -> Unit,
     onOpenAmbient: () -> Unit,
@@ -626,10 +648,35 @@ private fun FocusCountdownContent(
     onDialEmergency: () -> Unit,
 ) {
     val colors = ZenTheme.colors
+    val isDark = ZenTheme.isDark
+
+    val totalPlannedMs = (activeState.plannedDurationMin.coerceAtLeast(1) * 60_000L)
+    val elapsedProgress = (1f - (activeState.remainingMs.toFloat() / totalPlannedMs.toFloat())).coerceIn(0f, 1f)
+    val endTimeLabel = remember(activeState.endTimestampMs) {
+        if (activeState.endTimestampMs > 0L) {
+            val fmt = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
+            "预计 ${Instant.ofEpochMilli(activeState.endTimestampMs).atZone(ZoneId.systemDefault()).format(fmt)} 结束"
+        } else {
+            ""
+        }
+    }
+
+    // 极克制的 6 秒舒缓呼吸光环（微弱透明度起伏，低功耗不刺眼）
+    val breathTransition = rememberInfiniteTransition(label = "focus_breath")
+    val breathPhase by breathTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "focus_breath_phase",
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 48.dp),
+            .padding(horizontal = 24.dp, vertical = 44.dp),
     ) {
         // 顶部模式标识
         Column(
@@ -671,25 +718,134 @@ private fun FocusCountdownContent(
                     color = colors.textSecondary,
                 )
             }
+
+            if (noteEnabled) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(16.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(accentColor),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(colors.textFaint.copy(alpha = 0.55f))
+                            .clickable(enabled = onOpenNotepadPage != null) { onOpenNotepadPage?.invoke() },
+                    )
+                }
+            }
         }
 
-        // 中央大字剩余时间 + 文案
+        // 中央呼吸进度光环 + 等宽大字剩余时间 + 专注文案
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Box(
+                modifier = Modifier.size(258.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val ringRadius = size.minDimension / 2f - 14.dp.toPx()
+                    val topLeft = Offset(center.x - ringRadius, center.y - ringRadius)
+                    val arcSize = Size(ringRadius * 2f, ringRadius * 2f)
+
+                    // 极淡呼吸外光环
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accentColor.copy(alpha = (if (isDark) 0.11f else 0.08f) + breathPhase * 0.07f),
+                                androidx.compose.ui.graphics.Color.Transparent,
+                            ),
+                            center = center,
+                            radius = size.minDimension * 0.50f,
+                        ),
+                        radius = size.minDimension * 0.50f,
+                        center = center,
+                    )
+
+                    // 细轨道底环
+                    drawArc(
+                        color = colors.border.copy(alpha = 0.45f),
+                        startAngle = -90f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = 1.6.dp.toPx()),
+                    )
+
+                    // 已专注进度弧
+                    val sweep = (elapsedProgress * 360f).coerceIn(2f, 360f)
+                    drawArc(
+                        color = accentColor.copy(alpha = 0.22f),
+                        startAngle = -90f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                    drawArc(
+                        color = accentColor,
+                        startAngle = -90f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val remainingText = DurationDialMapper.formatRemainingMillis(activeState.remainingMs)
+                    Text(
+                        text = remainingText,
+                        style = TextStyle(
+                            fontSize = if (remainingText.length > 5) 46.sp else 58.sp,
+                            fontWeight = FontWeight.ExtraLight,
+                            color = colors.textBright,
+                            letterSpacing = 1.5.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        maxLines = 1,
+                    )
+                    if (endTimeLabel.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = endTimeLabel,
+                            style = TextStyle(
+                                fontSize = 11.5.sp,
+                                color = colors.textSecondary,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "已完成 ${(elapsedProgress * 100f).toInt()}%",
+                        style = TextStyle(
+                            fontSize = 10.5.sp,
+                            color = colors.textFaint,
+                            fontFeatureSettings = "tnum",
+                        ),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
             Text(
-                text = DurationDialMapper.formatRemainingMillis(activeState.remainingMs),
-                fontSize = 64.sp,
-                fontWeight = FontWeight.ExtraLight,
-                color = colors.textBright,
-                letterSpacing = 2.sp,
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            Text(
-                text = prefs.selectedQuoteText,
+                text = "「${prefs.selectedQuoteText}」",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Light,
                 color = colors.textSecondary,
@@ -697,13 +853,29 @@ private fun FocusCountdownContent(
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             if (noteEnabled) {
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = "← 左滑进入清心便签",
-                    fontSize = 12.sp,
-                    color = colors.textFaint,
-                    letterSpacing = 0.6.sp,
-                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.surface.copy(alpha = 0.72f))
+                        .border(1.dp, colors.borderSoft, CircleShape)
+                        .zenBounceClickable(pressedScale = 0.96f) { onOpenNotepadPage?.invoke() }
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EditNote,
+                        contentDescription = null,
+                        tint = accentColor.copy(alpha = 0.85f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "左滑或点此记一笔",
+                        fontSize = 11.5.sp,
+                        color = colors.textSecondary,
+                    )
+                }
             }
         }
 
@@ -720,9 +892,9 @@ private fun FocusCountdownContent(
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(colors.accent.copy(alpha = 0.14f))
-                        .border(1.dp, colors.accent.copy(alpha = 0.45f), CircleShape)
-                        .clickable { onOpenSpaceApps() }
+                        .background(colors.accent.copy(alpha = 0.16f))
+                        .border(1.dp, colors.accent.copy(alpha = 0.42f), CircleShape)
+                        .zenBounceClickable(pressedScale = 0.96f, onClick = onOpenSpaceApps)
                         .padding(horizontal = 18.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -748,8 +920,8 @@ private fun FocusCountdownContent(
                     .clip(CircleShape)
                     .background(colors.surface)
                     .border(1.dp, colors.border, CircleShape)
-                    .clickable { onOpenVault() }
-                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                    .zenBounceClickable(pressedScale = 0.96f, onClick = onOpenVault)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -769,7 +941,7 @@ private fun FocusCountdownContent(
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val soundLabel = if (prefs.ambientEnabled) {
@@ -782,37 +954,57 @@ private fun FocusCountdownContent(
                     "专注声景"
                 }
 
-                OutlinedButton(
-                    onClick = onOpenAmbient,
-                    shape = CircleShape,
-                    modifier = Modifier.height(44.dp),
+                Row(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .clip(CircleShape)
+                        .background(if (prefs.ambientEnabled) colors.accent.copy(alpha = 0.14f) else colors.surface)
+                        .border(
+                            1.dp,
+                            if (prefs.ambientEnabled) colors.accent.copy(alpha = 0.38f) else colors.border,
+                            CircleShape,
+                        )
+                        .zenBounceClickable(pressedScale = 0.96f, onClick = onOpenAmbient)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MusicNote,
                         contentDescription = null,
                         tint = if (prefs.ambientEnabled) colors.accentStrong else colors.textSecondary,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = soundLabel,
-                        color = colors.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = if (prefs.ambientEnabled) FontWeight.Medium else FontWeight.Normal,
+                        color = if (prefs.ambientEnabled) colors.accentStrong else colors.textPrimary,
                     )
                 }
 
-                OutlinedButton(
-                    onClick = onDialEmergency,
-                    shape = CircleShape,
-                    modifier = Modifier.height(44.dp),
+                Row(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .clip(CircleShape)
+                        .background(colors.surface)
+                        .border(1.dp, colors.border, CircleShape)
+                        .zenBounceClickable(pressedScale = 0.96f, onClick = onDialEmergency)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Call,
                         contentDescription = null,
                         tint = colors.textSecondary,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "紧急电话", color = colors.textSecondary)
+                    Text(
+                        text = "紧急电话",
+                        fontSize = 13.sp,
+                        color = colors.textSecondary,
+                    )
                 }
             }
 

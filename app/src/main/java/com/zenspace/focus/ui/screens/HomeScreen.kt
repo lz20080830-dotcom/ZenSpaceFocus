@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,6 +32,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Apps
@@ -48,8 +51,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Spa
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -83,6 +85,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -160,6 +163,7 @@ fun HomeScreen(
     var vaultRejectionMessage by remember { mutableStateOf<String?>(null) }
     var showVaultManageSheet by remember { mutableStateOf(false) }
     var pendingRemoveVaultResource by remember { mutableStateOf<VaultResourceItem?>(null) }
+    var isDialDragging by remember { mutableStateOf(false) }
 
     val vaultPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -221,7 +225,10 @@ fun HomeScreen(
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     val soundBadgeText = if (prefs.ambientEnabled) {
                         if (abs(currentSpeed - UserPrefs.DEFAULT_SPEED) >= 0.01f) {
                             "${currentSound.displayName} ${String.format(Locale.US, "%.2fx", currentSpeed)}"
@@ -234,39 +241,86 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(colors.surface)
-                            .border(1.dp, colors.border, CircleShape)
+                            .background(
+                                if (prefs.ambientEnabled) colors.accent.copy(alpha = 0.14f) else colors.surface
+                            )
+                            .border(
+                                1.dp,
+                                if (prefs.ambientEnabled) colors.accent.copy(alpha = 0.36f) else colors.border,
+                                CircleShape,
+                            )
                             .zenBounceClickable { showAmbientSheet = true }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (prefs.ambientEnabled) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accentStrong),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
                         Icon(
-                            imageVector = if (prefs.ambientEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                            imageVector = if (prefs.ambientEnabled) {
+                                Icons.AutoMirrored.Rounded.VolumeUp
+                            } else {
+                                Icons.AutoMirrored.Rounded.VolumeOff
+                            },
                             contentDescription = "专注声景",
                             tint = if (prefs.ambientEnabled) colors.accentStrong else colors.textSecondary,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = soundBadgeText,
                             fontSize = 12.sp,
+                            fontWeight = if (prefs.ambientEnabled) FontWeight.Medium else FontWeight.Normal,
                             color = if (prefs.ambientEnabled) colors.accentStrong else colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    IconButton(onClick = onOpenHistory) {
-                        Icon(Icons.Rounded.History, contentDescription = "专注记录", tint = colors.textSecondary)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(colors.surface)
+                            .border(1.dp, colors.borderSoft, CircleShape)
+                            .zenBounceClickable(pressedScale = 0.92f, onClick = onOpenHistory),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.History,
+                            contentDescription = "专注记录",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "空间设置", tint = colors.textSecondary)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(colors.surface)
+                            .border(1.dp, colors.borderSoft, CircleShape)
+                            .zenBounceClickable(pressedScale = 0.92f, onClick = onOpenSettings),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = "空间设置",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
 
-            // 左右滑动 + 底部按钮联动切换：Page 0 专注主界面，Page 1 定时专注界面
+            // 左右滑动 + 底部按钮联动切换：Page 0 专注主界面，Page 1 定时专注界面（拖动圆盘时自动锁定翻页防误触）
             HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = !isDialDragging,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -282,6 +336,8 @@ fun HomeScreen(
                         tier = tier,
                         readyCount = readyCount,
                         totalPermissionCount = permissionStatus.totalCount,
+                        isDialDragging = isDialDragging,
+                        onDialDragActiveChange = { isDialDragging = it },
                         onSelectMode = onSelectMode,
                         onDurationChange = onDurationChange,
                         onOpenPermissions = onOpenPermissions,
@@ -409,10 +465,11 @@ fun HomeScreen(
             (!nightSwitchLocked && prefs.allowVideoInNormalSuperZen) || !res.fileType.isVideo
         }
         val videoCount = effectiveResources.count { it.fileType.isVideo }
-        val noteHint = if (prefs.lastDurationMinutes >= 60) {
-            "本次满 60 分钟，将启用左滑「清心便签」"
+        val noteUnlocked = prefs.noteUnlockPolicy.isUnlocked(FocusMode.SUPER_ZEN, prefs.lastDurationMinutes)
+        val noteHint = if (noteUnlocked) {
+            "清心便签：本次将启用左滑便签与阅读器速记"
         } else {
-            "本次不足 60 分钟，不启用清心便签"
+            "清心便签：当前规则（${prefs.noteUnlockPolicy.displayName.removeSuffix("（默认）")}）下暂不启用"
         }
         AlertDialog(
             onDismissRequest = { showSuperZenConfirmDialog = false },
@@ -776,30 +833,42 @@ private fun BottomNavTabItem(
     onClick: () -> Unit,
 ) {
     val colors = ZenTheme.colors
-    val bgColor = if (selected) colors.accent.copy(alpha = 0.16f) else Color.Transparent
-    val borderColor = if (selected) colors.accent.copy(alpha = 0.35f) else Color.Transparent
-    val contentColor = if (selected) colors.accentStrong else colors.textSecondary
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) colors.accent.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = tween(220),
+        label = "nav_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.accent.copy(alpha = 0.36f) else Color.Transparent,
+        animationSpec = tween(220),
+        label = "nav_border",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) colors.accentStrong else colors.textSecondary,
+        animationSpec = tween(220),
+        label = "nav_content",
+    )
 
-    Column(
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(CircleShape)
             .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+            .border(1.dp, borderColor, CircleShape)
             .zenBounceClickable(pressedScale = 0.96f, onClick = onClick)
-            .padding(vertical = 7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = contentColor,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(19.dp),
         )
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = label,
-            fontSize = 11.5.sp,
+            fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = contentColor,
         )
@@ -817,6 +886,8 @@ private fun FocusMainPage(
     tier: ProtectionTier,
     readyCount: Int,
     totalPermissionCount: Int,
+    isDialDragging: Boolean,
+    onDialDragActiveChange: (Boolean) -> Unit,
     onSelectMode: (FocusMode) -> Unit,
     onDurationChange: (Int) -> Unit,
     onOpenPermissions: () -> Unit,
@@ -831,58 +902,123 @@ private fun FocusMainPage(
 ) {
     val colors = ZenTheme.colors
     val isDark = ZenTheme.isDark
+    val isSuperZen = prefs.lastMode == FocusMode.SUPER_ZEN
+    val modeAccent by animateColorAsState(
+        targetValue = if (isSuperZen) colors.amber else colors.accent,
+        animationSpec = tween(320),
+        label = "home_mode_accent",
+    )
+    val modeAccentEnd by animateColorAsState(
+        targetValue = if (isSuperZen) {
+            if (isDark) colors.amber.copy(alpha = 0.78f) else colors.amber
+        } else {
+            colors.accentStrong
+        },
+        animationSpec = tween(320),
+        label = "home_mode_accent_end",
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .verticalScroll(rememberScrollState(), enabled = !isDialDragging)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 原生防护能力状态条
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(colors.surface)
-                .border(
-                    width = 1.dp,
-                    color = if (tier == ProtectionTier.UNPROTECTED) colors.amber.copy(alpha = 0.55f) else colors.border,
-                    shape = RoundedCornerShape(16.dp),
-                )
-                .zenBounceClickable(pressedScale = 0.985f) { onOpenPermissions() }
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+        // 原生防护能力状态条：满血就绪时收拢为克制单行胶囊，把视觉焦点还给山谷舞台与时间盘
+        if (tier == ProtectionTier.FULL_LOCK) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderSoft, CircleShape)
+                    .zenBounceClickable(pressedScale = 0.985f) { onOpenPermissions() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        tint = colors.accentStrong,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(modifier = Modifier.width(7.dp))
+                    Text(
+                        text = "原生守护 · ${tier.label}（$readyCount/$totalPermissionCount）",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "权限",
+                        fontSize = 11.5.sp,
+                        color = colors.textSecondary,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = colors.textFaint,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .border(
+                        width = 1.dp,
+                        color = if (tier == ProtectionTier.UNPROTECTED) colors.amber.copy(alpha = 0.55f) else colors.border,
+                        shape = RoundedCornerShape(16.dp),
+                    )
+                    .zenBounceClickable(pressedScale = 0.985f) { onOpenPermissions() }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "原生守护 · ${tier.label}（$readyCount/$totalPermissionCount）",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (tier == ProtectionTier.UNPROTECTED) colors.amber else colors.accentStrong,
+                    )
+                    Text(
+                        text = tier.summary,
+                        fontSize = 11.5.sp,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
-                    text = "原生守护 · ${tier.label}（$readyCount/$totalPermissionCount）",
-                    fontSize = 13.sp,
+                    text = "去配置",
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (tier == ProtectionTier.UNPROTECTED) colors.amber else colors.accentStrong,
-                )
-                Text(
-                    text = tier.summary,
-                    fontSize = 11.5.sp,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    color = if (tier == ProtectionTier.UNPROTECTED) colors.amber else colors.accent,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            (if (tier == ProtectionTier.UNPROTECTED) colors.amber else colors.accent).copy(alpha = 0.14f)
+                        )
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
-            Text(
-                text = "配置",
-                fontSize = 12.sp,
-                color = colors.accent,
-            )
         }
 
-        // 主题山谷主舞台卡片（支持背景图平滑交叉淡化）
+        // 主题山谷主舞台卡片（支持背景图平滑交叉淡化与模式色温平滑过渡）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(26.dp))
-                .border(1.dp, colors.border, RoundedCornerShape(26.dp)),
+                .clip(RoundedCornerShape(28.dp))
+                .border(1.dp, modeAccent.copy(alpha = if (isDark) 0.28f else 0.24f), RoundedCornerShape(28.dp)),
         ) {
             Crossfade(
                 targetState = backgroundResId,
@@ -904,15 +1040,15 @@ private fun FocusMainPage(
                         Brush.verticalGradient(
                             colors = if (isDark) {
                                 listOf(
-                                    colors.background.copy(alpha = 0.62f),
-                                    colors.background.copy(alpha = 0.24f),
-                                    colors.background.copy(alpha = 0.78f),
+                                    colors.background.copy(alpha = 0.66f),
+                                    colors.background.copy(alpha = 0.26f),
+                                    colors.background.copy(alpha = 0.82f),
                                 )
                             } else {
                                 listOf(
-                                    colors.background.copy(alpha = 0.42f),
-                                    colors.background.copy(alpha = 0.18f),
-                                    colors.background.copy(alpha = 0.56f),
+                                    colors.background.copy(alpha = 0.46f),
+                                    colors.background.copy(alpha = 0.20f),
+                                    colors.background.copy(alpha = 0.62f),
                                 )
                             }
                         )
@@ -923,33 +1059,36 @@ private fun FocusMainPage(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 16.dp, end = 18.dp),
+                    .padding(top = 14.dp, end = 16.dp)
+                    .clip(CircleShape)
+                    .background(colors.background.copy(alpha = if (isDark) 0.42f else 0.56f))
+                    .padding(horizontal = 9.dp, vertical = 3.5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Landscape,
                     contentDescription = null,
-                    tint = colors.textPrimary.copy(alpha = 0.68f),
-                    modifier = Modifier.size(14.dp),
+                    tint = colors.textPrimary.copy(alpha = 0.72f),
+                    modifier = Modifier.size(12.dp),
                 )
-                Spacer(modifier = Modifier.width(5.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = sceneTitle,
-                    fontSize = 11.5.sp,
-                    color = colors.textPrimary.copy(alpha = 0.68f),
-                    letterSpacing = 1.sp,
+                    fontSize = 10.5.sp,
+                    color = colors.textPrimary.copy(alpha = 0.76f),
+                    letterSpacing = 0.8.sp,
                 )
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 30.dp),
+                    .padding(horizontal = 16.dp, vertical = 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // 轻禅 / 超禅 胶囊切换器
+                // 轻禅 / 超禅 模式切换胶囊（轻禅清雅青调 · 超禅沉稳琥珀调）
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
@@ -960,18 +1099,17 @@ private fun FocusMainPage(
                 ) {
                     listOf(FocusMode.LIGHT_ZEN, FocusMode.SUPER_ZEN).forEach { mode ->
                         val selected = prefs.lastMode == mode
+                        val pillBrush = if (selected) {
+                            Brush.linearGradient(listOf(modeAccentEnd, modeAccent))
+                        } else {
+                            Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+                        }
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(
-                                    if (selected) {
-                                        Brush.linearGradient(listOf(colors.accentStrong, colors.accent))
-                                    } else {
-                                        Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
-                                    }
-                                )
+                                .background(pillBrush)
                                 .zenBounceClickable(pressedScale = 0.96f) { onSelectMode(mode) }
-                                .padding(horizontal = 22.dp, vertical = 9.dp),
+                                .padding(horizontal = 22.dp, vertical = 8.5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
@@ -992,12 +1130,12 @@ private fun FocusMainPage(
                 }
 
                 // 轻禅模式下内嵌当前白名单空间入口
-                if (prefs.lastMode == FocusMode.LIGHT_ZEN) {
+                if (!isSuperZen) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (isDark) colors.background.copy(alpha = 0.6f) else colors.surface)
+                            .background(if (isDark) colors.background.copy(alpha = 0.62f) else colors.surface)
                             .border(1.dp, colors.border, CircleShape)
                             .zenBounceClickable { onOpenSpaces() }
                             .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -1016,87 +1154,131 @@ private fun FocusMainPage(
                             fontSize = 12.sp,
                             color = colors.textPrimary,
                         )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.textFaint,
+                            modifier = Modifier.size(14.dp),
+                        )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 DurationDial(
                     durationMinutes = prefs.lastDurationMinutes,
-                    accentColor = accentColor,
+                    accentColor = modeAccent,
                     onDurationChange = onDurationChange,
+                    onDragActiveChange = onDialDragActiveChange,
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                // 带回弹微交互的主开始按钮
-                Box(
+                // 带回弹微交互的主开始按钮（随轻禅/超禅色调自然呼应）
+                Row(
                     modifier = Modifier
-                        .height(48.dp)
-                        .width(196.dp)
+                        .height(50.dp)
+                        .width(212.dp)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(colors.accentStrong, colors.accent)))
+                        .background(Brush.linearGradient(listOf(modeAccentEnd, modeAccent)))
+                        .border(1.dp, Color.White.copy(alpha = if (isDark) 0.22f else 0.35f), CircleShape)
                         .zenBounceClickable(pressedScale = 0.95f, onClick = onStartClick),
-                    contentAlignment = Alignment.Center,
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Icon(
+                        imageVector = if (isSuperZen) Icons.Rounded.Lock else Icons.Rounded.Spa,
+                        contentDescription = null,
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(7.dp))
                     Text(
                         text = "开始${prefs.lastMode.displayName}",
-                        fontSize = 15.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.8.sp,
                         color = colors.onAccent,
                     )
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // 引号文案按钮
+                // 精简合一的专注文案与文案库入口
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onQuickQuoteClick() }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .clip(CircleShape)
+                        .background(colors.background.copy(alpha = if (isDark) 0.44f else 0.56f))
+                        .border(1.dp, colors.borderSoft, CircleShape)
+                        .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "「 ${prefs.selectedQuoteText} 」",
-                        fontSize = 14.sp,
-                        color = colors.textPrimary.copy(alpha = 0.88f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(CircleShape)
+                            .clickable { onQuickQuoteClick() }
+                            .padding(vertical = 3.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "「${prefs.selectedQuoteText}」",
+                            fontSize = 13.sp,
+                            color = colors.textPrimary.copy(alpha = 0.90f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "编辑文案",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
                     Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "编辑文案",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(13.dp),
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(12.dp)
+                            .background(colors.border),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "文案库",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = modeAccent,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onOpenQuotes() }
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
                     )
                 }
 
-                TextButton(onClick = onOpenQuotes) {
-                    Text(text = "打开文案库", fontSize = 12.sp, color = colors.accent)
-                }
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = if (prefs.lastMode == FocusMode.LIGHT_ZEN) {
-                        "轻禅可随时结束 · 拖动圆盘或点击时长输入"
+                    text = if (!isSuperZen) {
+                        "轻禅可随时结束 · 滑环或轻点轨道调时"
                     } else {
-                        "超禅到时自动结束 · 拖动圆盘或点击时长输入"
+                        "超禅到时自动解除 · 滑环或轻点轨道调时"
                     },
-                    fontSize = 11.5.sp,
-                    color = colors.textPrimary.copy(alpha = 0.65f),
+                    fontSize = 11.sp,
+                    color = colors.textPrimary.copy(alpha = 0.62f),
                 )
             }
         }
 
-        // 专注资料匣紧凑入口卡片（点击展开底部抽屉管理，避免首页铺开长列表误触）
+        // 专注资料匣紧凑入口卡片（展示已选格式徽标，点击展开管理抽屉）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(colors.surface)
-                .border(1.dp, colors.border, RoundedCornerShape(18.dp))
+                .border(1.dp, colors.border, RoundedCornerShape(20.dp))
                 .clickable {
                     if (prefs.vaultPreselectedResources.isEmpty()) {
                         onPickVaultFiles()
@@ -1105,7 +1287,7 @@ private fun FocusMainPage(
                     }
                 }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1116,24 +1298,37 @@ private fun FocusMainPage(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
-                        contentDescription = null,
-                        tint = colors.accentStrong,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(colors.accent.copy(alpha = 0.14f))
+                            .border(1.dp, colors.accent.copy(alpha = 0.28f), RoundedCornerShape(11.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            tint = colors.accentStrong,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "专注资料匣（${prefs.vaultPreselectedResources.size} 份）",
-                            fontSize = 13.5.sp,
+                            text = if (prefs.vaultPreselectedResources.isEmpty()) {
+                                "专注资料匣"
+                            } else {
+                                "专注资料匣 · ${prefs.vaultPreselectedResources.size} 份"
+                            },
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             color = colors.textPrimary,
                         )
                         val ruleHint = when {
                             nightSwitchLocked -> "夜间锁窗期仅限电子书（PDF / TXT / EPUB）"
-                            prefs.lastMode == FocusMode.LIGHT_ZEN -> "轻禅支持 PDF / TXT / EPUB 与本地视频"
-                            prefs.allowVideoInNormalSuperZen -> "超禅已勾选允许视频 · 开始后锁定"
+                            !isSuperZen -> "轻禅支持 PDF / TXT / EPUB 与本地视频"
+                            prefs.allowVideoInNormalSuperZen -> "超禅已允许带入视频 · 开始后锁定"
                             else -> "超禅默认仅限 PDF / TXT / EPUB"
                         }
                         Text(
@@ -1145,68 +1340,109 @@ private fun FocusMainPage(
                         )
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (prefs.vaultPreselectedResources.isNotEmpty()) {
-                        TextButton(onClick = onOpenVaultManager) {
-                            Text("管理", fontSize = 12.5.sp, color = colors.textSecondary)
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    } else {
-                        TextButton(onClick = onPickVaultFiles) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = null,
-                                tint = colors.accentStrong,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text("选择资料", fontSize = 12.5.sp, color = colors.accentStrong)
-                        }
+                if (prefs.vaultPreselectedResources.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.borderSoft, CircleShape)
+                            .clickable { onOpenVaultManager() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("管理", fontSize = 12.sp, color = colors.textPrimary)
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.accent.copy(alpha = 0.14f))
+                            .border(1.dp, colors.accent.copy(alpha = 0.32f), CircleShape)
+                            .clickable { onPickVaultFiles() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = colors.accentStrong,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text("导入", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.accentStrong)
                     }
                 }
             }
 
-            if (prefs.lastMode == FocusMode.SUPER_ZEN) {
+            if (prefs.vaultPreselectedResources.isNotEmpty()) {
+                val grouped = remember(prefs.vaultPreselectedResources) {
+                    prefs.vaultPreselectedResources.groupingBy { it.fileType }.eachCount()
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    grouped.forEach { (type, count) ->
+                        Text(
+                            text = "${type.displayName} · $count",
+                            fontSize = 11.sp,
+                            color = colors.accentStrong,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.accent.copy(alpha = 0.12f))
+                                .border(1.dp, colors.borderSoft, CircleShape)
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+
+            if (isSuperZen) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(colors.surfaceElevated)
+                        .border(1.dp, colors.borderSoft, RoundedCornerShape(12.dp))
                         .clickable(enabled = !nightSwitchLocked) {
                             onAllowVideoInNormalSuperZenChange(!prefs.allowVideoInNormalSuperZen)
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Checkbox(
-                        checked = if (nightSwitchLocked) false else prefs.allowVideoInNormalSuperZen,
-                        onCheckedChange = { onAllowVideoInNormalSuperZenChange(it) },
-                        enabled = !nightSwitchLocked,
-                    )
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "本次允许带入视频",
                             fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
                             color = if (nightSwitchLocked) colors.textFaint else colors.textPrimary,
                         )
                         if (nightSwitchLocked) {
                             Text(
-                                text = "00:25–06:00 夜间自动超禅锁窗期不可更改，强制禁止视频",
+                                text = "00:25–06:00 夜间自动超禅锁窗期不可更改",
                                 fontSize = 10.5.sp,
                                 color = colors.amber,
                             )
                         }
                     }
+                    Switch(
+                        checked = if (nightSwitchLocked) false else prefs.allowVideoInNormalSuperZen,
+                        onCheckedChange = { onAllowVideoInNormalSuperZenChange(it) },
+                        enabled = !nightSwitchLocked,
+                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
     }
 }
 
@@ -1295,24 +1531,36 @@ private fun SchedulePage(
                 )
             }
 
-            NightStepRow(
-                icon = Icons.Rounded.NotificationsActive,
-                time = "00:25",
-                label = "提前 5 分钟无声强弹窗提醒",
-                tint = colors.accent,
-            )
-            NightStepRow(
-                icon = Icons.Rounded.Lock,
-                time = "00:30",
-                label = "自动进入超禅（中途不可修改）",
-                tint = colors.accent,
-            )
-            NightStepRow(
-                icon = Icons.Rounded.WbTwilight,
-                time = "06:00",
-                label = "自动结束并恢复勿扰与状态栏",
-                tint = colors.amber,
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surfaceElevated)
+                    .border(1.dp, colors.borderSoft, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                NightStepRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    time = "00:25",
+                    label = "提前 5 分钟无声强弹窗提醒",
+                    tint = colors.accent,
+                    showConnectorBelow = true,
+                )
+                NightStepRow(
+                    icon = Icons.Rounded.Lock,
+                    time = "00:30",
+                    label = "自动进入超禅（中途不可修改）",
+                    tint = colors.accent,
+                    showConnectorBelow = true,
+                )
+                NightStepRow(
+                    icon = Icons.Rounded.WbTwilight,
+                    time = "06:00",
+                    label = "自动结束并恢复勿扰与状态栏",
+                    tint = colors.amber,
+                    showConnectorBelow = false,
+                )
+            }
         }
 
         // 2. 可自由选择增添的自定义定时专注（轻禅 / 超禅）
@@ -1465,9 +1713,12 @@ private fun CustomScheduleCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "$startText – ${if (spansMidnight) "次日 " else ""}$endText",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (rule.enabled) colors.accentStrong else colors.textSecondary,
+                    style = TextStyle(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (rule.enabled) colors.accentStrong else colors.textSecondary,
+                        fontFeatureSettings = "tnum",
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2008,41 +2259,61 @@ private fun NightStepRow(
     time: String,
     label: String,
     tint: Color,
+    showConnectorBelow: Boolean = false,
 ) {
     val colors = ZenTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surfaceElevated)
-            .border(1.dp, colors.borderSoft, RoundedCornerShape(14.dp))
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
     ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(tint.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center,
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.width(30.dp),
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.14f))
+                    .border(1.dp, tint.copy(alpha = 0.28f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+            }
+            if (showConnectorBelow) {
+                Box(
+                    modifier = Modifier
+                        .width(1.5.dp)
+                        .height(14.dp)
+                        .background(colors.border),
+                )
+            }
         }
         Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = time,
-            fontSize = 15.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.accentStrong,
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            color = colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = time,
+                style = TextStyle(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.accentStrong,
+                    fontFeatureSettings = "tnum",
+                ),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
