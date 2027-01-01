@@ -68,6 +68,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -116,8 +117,10 @@ import com.zenspace.focus.ui.components.vault.TxtVaultViewer
 import com.zenspace.focus.ui.components.vault.VaultBottomSheet
 import com.zenspace.focus.ui.components.vault.VideoVaultViewer
 import com.zenspace.focus.ui.theme.ZenTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -201,10 +204,16 @@ fun FocusActiveScreen(
         FocusRuntimeState.setVaultViewerOpen(openedResource != null || showQuickNoteSheet)
     }
 
-    val allowedAppShortcuts = remember(activeState.allowedPackages, isSuperZen) {
-        if (isSuperZen) {
-            emptyList()
-        } else {
+    val allowedAppShortcuts by produceState<List<AllowedAppShortcut>>(
+        initialValue = emptyList(),
+        key1 = activeState.allowedPackages,
+        key2 = isSuperZen,
+    ) {
+        if (isSuperZen || activeState.allowedPackages.isEmpty()) {
+            value = emptyList()
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             activeState.allowedPackages
                 .asSequence()

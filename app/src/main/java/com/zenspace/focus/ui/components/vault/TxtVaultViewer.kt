@@ -78,7 +78,7 @@ import java.nio.charset.CodingErrorAction
 import java.util.Locale
 import kotlin.math.min
 
-private data class TxtChapter(
+internal data class TxtChapter(
     val title: String,
     val byteOffset: Long,
 )
@@ -543,7 +543,7 @@ private fun safeCharset(name: String): Charset {
     return runCatching { Charset.forName(name) }.getOrElse { Charsets.UTF_8 }
 }
 
-private fun detectTxtCharset(file: File): String {
+internal fun detectTxtCharset(file: File): String {
     val len = file.length()
     if (len <= 0L) return "UTF-8"
     val sampleLen = min(16384L, len).toInt()
@@ -610,7 +610,7 @@ private fun detectTxtCharset(file: File): String {
  * 基于原始文件字节流的精确行偏移章节扫描：
  * 彻底修复 Windows `\r\n` 换行导致的行偏移累计漂移，同时兼容 UTF-16LE / UTF-16BE。
  */
-private fun scanChaptersByteAccurate(file: File, charset: Charset): List<TxtChapter> {
+internal fun scanChaptersByteAccurate(file: File, charset: Charset): List<TxtChapter> {
     val name = charset.name().uppercase(Locale.US)
     if (name == "UTF-16LE" || name == "UTF-16BE") {
         return scanChaptersUtf16(file, charset, isLittleEndian = (name == "UTF-16LE"))
@@ -729,10 +729,17 @@ private fun scanChaptersUtf16(file: File, charset: Charset, isLittleEndian: Bool
             }
         }
     }
+    // 处理 UTF-16 文件末尾无换行符的最后一行
+    if (!lineOverflow && lineBuf.size() in 4..256 && result.size < 2000) {
+        val trimmed = String(lineBuf.toByteArray(), charset).removePrefix("\uFEFF").trim()
+        if (trimmed.length in 2..48 && TXT_CHAPTER_PATTERN.matches(trimmed)) {
+            result.add(TxtChapter(title = trimmed, byteOffset = lineStartOffset))
+        }
+    }
     return result
 }
 
-private fun readTxtChunk(file: File, offset: Long, charset: Charset): Pair<String, Long> {
+internal fun readTxtChunk(file: File, offset: Long, charset: Charset): Pair<String, Long> {
     val total = file.length()
     if (total <= 0L || offset >= total) return "" to total
 
@@ -812,6 +819,37 @@ private fun readTxtChunk(file: File, offset: Long, charset: Charset): Pair<Strin
                     if (tail + expected > endByte) {
                         endByte = tail
                     }
+                }
+            } else if (charsetUpper == "GB18030" || charsetUpper == "GBK") {
+                // 沿 GB18030 1/2/4 字节边界推进，避免将多字节汉字截断在块尾
+                var pos = startByte
+                var lastComplete = startByte
+                while (pos < endByte) {
+                    val b1 = raw[pos].toInt() and 0xFF
+                    if (b1 <= 0x7F) {
+                        pos += 1
+                        lastComplete = pos
+                    } else if (b1 in 0x81..0xFE) {
+                        if (pos + 1 >= endByte) break
+                        val b2 = raw[pos + 1].toInt() and 0xFF
+                        if (b2 in 0x40..0xFE && b2 != 0x7F) {
+                            pos += 2
+                            lastComplete = pos
+                        } else if (b2 in 0x30..0x39) {
+                            if (pos + 4 > endByte) break
+                            pos += 4
+                            lastComplete = pos
+                        } else {
+                            pos += 1
+                            lastComplete = pos
+                        }
+                    } else {
+                        pos += 1
+                        lastComplete = pos
+                    }
+                }
+                if (lastComplete > startByte) {
+                    endByte = lastComplete
                 }
             }
         }

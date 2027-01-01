@@ -23,6 +23,8 @@ object NightAutoZenScheduler {
 
     const val ACTION_NIGHT_REMINDER = "com.zenspace.focus.action.NIGHT_AUTO_ZEN_REMINDER"
     const val ACTION_NIGHT_START = "com.zenspace.focus.action.NIGHT_AUTO_ZEN_START"
+    const val EXTRA_PLANNED_END_MS = "extra_night_planned_end_ms"
+    const val EXTRA_PLANNED_START_MS = "extra_night_planned_start_ms"
 
     private const val REQ_CODE_REMINDER = 3001
     private const val REQ_CODE_START = 3002
@@ -41,23 +43,27 @@ object NightAutoZenScheduler {
 
     fun scheduleAll(context: Context) {
         val now = ZonedDateTime.now(ZoneId.systemDefault())
-        val nextReminder = nextTriggerMillis(now, REMINDER_TIME)
-        val nextStart = nextTriggerMillis(now, START_TIME)
+        val nextReminderZdt = nextTriggerZdt(now, REMINDER_TIME)
+        val nextStartZdt = nextTriggerZdt(now, START_TIME)
+        val plannedStartMs = ZonedDateTime.of(nextReminderZdt.toLocalDate(), START_TIME, nextReminderZdt.zone).toInstant().toEpochMilli()
+        val plannedEndMs = ZonedDateTime.of(nextStartZdt.toLocalDate(), END_TIME, nextStartZdt.zone).toInstant().toEpochMilli()
 
-        scheduleExact(context, nextReminder, ACTION_NIGHT_REMINDER, REQ_CODE_REMINDER)
-        scheduleExact(context, nextStart, ACTION_NIGHT_START, REQ_CODE_START)
+        scheduleExact(context, nextReminderZdt.toInstant().toEpochMilli(), ACTION_NIGHT_REMINDER, REQ_CODE_REMINDER, plannedStartMs = plannedStartMs)
+        scheduleExact(context, nextStartZdt.toInstant().toEpochMilli(), ACTION_NIGHT_START, REQ_CODE_START, plannedEndMs = plannedEndMs)
     }
 
     fun scheduleNextReminder(context: Context) {
         val now = ZonedDateTime.now(ZoneId.systemDefault()).plusMinutes(1)
-        val nextReminder = nextTriggerMillis(now, REMINDER_TIME)
-        scheduleExact(context, nextReminder, ACTION_NIGHT_REMINDER, REQ_CODE_REMINDER)
+        val nextReminderZdt = nextTriggerZdt(now, REMINDER_TIME)
+        val plannedStartMs = ZonedDateTime.of(nextReminderZdt.toLocalDate(), START_TIME, nextReminderZdt.zone).toInstant().toEpochMilli()
+        scheduleExact(context, nextReminderZdt.toInstant().toEpochMilli(), ACTION_NIGHT_REMINDER, REQ_CODE_REMINDER, plannedStartMs = plannedStartMs)
     }
 
     fun scheduleNextStart(context: Context) {
         val now = ZonedDateTime.now(ZoneId.systemDefault()).plusMinutes(1)
-        val nextStart = nextTriggerMillis(now, START_TIME)
-        scheduleExact(context, nextStart, ACTION_NIGHT_START, REQ_CODE_START)
+        val nextStartZdt = nextTriggerZdt(now, START_TIME)
+        val plannedEndMs = ZonedDateTime.of(nextStartZdt.toLocalDate(), END_TIME, nextStartZdt.zone).toInstant().toEpochMilli()
+        scheduleExact(context, nextStartZdt.toInstant().toEpochMilli(), ACTION_NIGHT_START, REQ_CODE_START, plannedEndMs = plannedEndMs)
     }
 
     fun cancelAll(context: Context) {
@@ -70,6 +76,26 @@ object NightAutoZenScheduler {
      * 计算本次 00:30 自动超禅对应的目标结束时间戳（当天 06:00:00）。
      * 若在 00:30..05:59 触发，结束时间为当天 06:00；否则顺延至次日 06:00。
      */
+    /**
+     * 仅在本次 00:30–06:00 有效窗口内返回结束时间；若闹钟因关机/Doze 延迟至 06:00 后才到达，
+     * 返回 null 避免顺延至次日 06:00 造成白天长达 20+ 小时的误锁。
+     */
+    fun resolveActiveNightEndMs(
+        now: ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault()),
+        plannedEndMs: Long = -1L,
+    ): Long? {
+        val nowMs = now.toInstant().toEpochMilli()
+        if (plannedEndMs > 0L) {
+            return if (nowMs < plannedEndMs - 30_000L) plannedEndMs else null
+        }
+        val t = now.toLocalTime()
+        if (t.isBefore(START_TIME.minusMinutes(2)) || !t.isBefore(END_TIME)) {
+            return null
+        }
+        val todayEnd = ZonedDateTime.of(now.toLocalDate(), END_TIME, now.zone)
+        return if (now.isBefore(todayEnd.minusSeconds(30))) todayEnd.toInstant().toEpochMilli() else null
+    }
+
     fun computeTargetEndTimestampMs(now: ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault())): Long {
         val zone = now.zone
         val todayEnd = ZonedDateTime.of(now.toLocalDate(), END_TIME, zone)
@@ -81,15 +107,14 @@ object NightAutoZenScheduler {
         return target.toInstant().toEpochMilli()
     }
 
-    private fun nextTriggerMillis(now: ZonedDateTime, targetTime: LocalTime): Long {
+    private fun nextTriggerZdt(now: ZonedDateTime, targetTime: LocalTime): ZonedDateTime {
         val zone = now.zone
         val todayTarget = ZonedDateTime.of(now.toLocalDate(), targetTime, zone)
-        val scheduled = if (todayTarget.isAfter(now)) {
+        return if (todayTarget.isAfter(now)) {
             todayTarget
         } else {
             ZonedDateTime.of(LocalDate.from(now).plusDays(1), targetTime, zone)
         }
-        return scheduled.toInstant().toEpochMilli()
     }
 
     private fun scheduleExact(
@@ -97,9 +122,11 @@ object NightAutoZenScheduler {
         triggerAtMillis: Long,
         action: String,
         requestCode: Int,
+        plannedEndMs: Long = -1L,
+        plannedStartMs: Long = -1L,
     ) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val operation = buildReceiverPendingIntent(context, action, requestCode)
+        val operation = buildReceiverPendingIntent(context, action, requestCode, plannedEndMs, plannedStartMs)
         val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             am.canScheduleExactAlarms()
         } else {
@@ -124,9 +151,13 @@ object NightAutoZenScheduler {
         context: Context,
         action: String,
         requestCode: Int,
+        plannedEndMs: Long = -1L,
+        plannedStartMs: Long = -1L,
     ): PendingIntent {
         val intent = Intent(context, NightAutoZenReceiver::class.java).apply {
             this.action = action
+            if (plannedEndMs > 0L) putExtra(EXTRA_PLANNED_END_MS, plannedEndMs)
+            if (plannedStartMs > 0L) putExtra(EXTRA_PLANNED_START_MS, plannedStartMs)
         }
         return PendingIntent.getBroadcast(
             context,

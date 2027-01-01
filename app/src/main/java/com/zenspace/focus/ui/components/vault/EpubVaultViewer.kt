@@ -68,8 +68,11 @@ import com.zenspace.focus.domain.model.VaultCodec
 import com.zenspace.focus.domain.model.VaultProgress
 import com.zenspace.focus.domain.model.VaultResourceItem
 import com.zenspace.focus.ui.theme.ZenTheme
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
@@ -85,9 +88,48 @@ private data class EpubChapter(
     val zipEntryPath: String,
 )
 
+private class SafeEpubZip(private val zip: ZipFile) {
+    private val lock = Any()
+    @Volatile
+    private var closed = false
+
+    fun readEntryText(path: String): String = synchronized(lock) {
+        if (closed) return ""
+        runCatching {
+            zip.getEntry(path)?.let { entry ->
+                zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }.orEmpty()
+        }.getOrDefault("")
+    }
+
+    fun readEntryBytes(normalized: String, decodedFallback: String): ByteArray? = synchronized(lock) {
+        if (closed) return null
+        runCatching {
+            val entry = zip.getEntry(normalized) ?: zip.getEntry(decodedFallback)
+            if (entry != null && !entry.isDirectory) {
+                zip.getInputStream(entry).use { it.readBytes() }
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    fun close() = synchronized(lock) {
+        if (closed) return
+        closed = true
+        runCatching { zip.close() }
+    }
+}
+
 private data class ParsedEpub(
-    val zipFile: ZipFile,
+    val zip: SafeEpubZip,
     val chapters: List<EpubChapter>,
+)
+
+private data class LoadedEpubChapter(
+    val key: String,
+    val baseUrl: String,
+    val html: String,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -120,17 +162,26 @@ fun EpubVaultViewer(
     var pendingRestoreScrollY by remember(item.uriString) {
         mutableIntStateOf(initialProgress.epubScrollY.coerceAtLeast(0))
     }
-    var chapterHtml by remember(item.uriString) { mutableStateOf<String?>(null) }
+    var loadedChapter by remember(item.uriString) { mutableStateOf<LoadedEpubChapter?>(null) }
     var loading by remember(item.uriString) { mutableStateOf(true) }
     var errorMsg by remember(item.uriString) { mutableStateOf<String?>(null) }
     var showTocSheet by remember { mutableStateOf(false) }
 
     val webViewHolder = remember(item.uriString) { arrayOfNulls<WebView>(1) }
     val currentChapterPathState = remember(item.uriString) { arrayOf("") }
+    val lastSavedState = remember(item.uriString) {
+        intArrayOf(initialProgress.epubChapterIndex, initialProgress.epubScrollY, initialProgress.epubFontSizePx)
+    }
 
-    fun captureAndSaveScroll(webView: WebView?, chapterIdx: Int, fontPx: Int) {
+    fun captureAndSaveScroll(webView: WebView?, chapterIdx: Int, fontPx: Int, force: Boolean = false) {
         val wv = webView ?: return
         val scrollY = wv.scrollY.coerceAtLeast(0)
+        if (!force && lastSavedState[0] == chapterIdx && kotlin.math.abs(lastSavedState[1] - scrollY) < 8 && lastSavedState[2] == fontPx) {
+            return
+        }
+        lastSavedState[0] = chapterIdx
+        lastSavedState[1] = scrollY
+        lastSavedState[2] = fontPx
         @Suppress("DEPRECATION")
         val contentPx = (wv.contentHeight * wv.scale).coerceAtLeast(0f)
         val maxScroll = (contentPx - wv.height).coerceAtLeast(0f)
@@ -165,6 +216,10 @@ fun EpubVaultViewer(
             runCatching { loadEpubFromUri(context, item) }
         }
         loaded.onSuccess { epub ->
+            if (!isActive) {
+                withContext(Dispatchers.IO) { epub.zip.close() }
+                return@LaunchedEffect
+            }
             parsedEpub = epub
             if (epub.chapters.isEmpty()) {
                 errorMsg = "未在 EPUB 中解析到可阅读章节"
@@ -195,7 +250,7 @@ fun EpubVaultViewer(
         onDispose {
             val wv = webViewHolder[0]
             if (wv != null) {
-                captureAndSaveScroll(wv, currentChapterIndex, fontSizePx)
+                captureAndSaveScroll(wv, currentChapterIndex, fontSizePx, force = true)
                 runCatching {
                     wv.stopLoading()
                     wv.loadUrl("about:blank")
@@ -205,7 +260,11 @@ fun EpubVaultViewer(
                 }
                 webViewHolder[0] = null
             }
-            runCatching { parsedEpub?.zipFile?.close() }
+            val zipToClose = parsedEpub?.zip
+            parsedEpub = null
+            if (zipToClose != null) {
+                CoroutineScope(Dispatchers.IO).launch { zipToClose.close() }
+            }
         }
     }
 
@@ -218,15 +277,16 @@ fun EpubVaultViewer(
         if (epub.chapters.isEmpty()) return@LaunchedEffect
         val safeIdx = currentChapterIndex.coerceIn(0, epub.chapters.lastIndex)
         val chapterPath = epub.chapters[safeIdx].zipEntryPath
+        val chapterDir = chapterPath.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
+        val baseUrl = "$EPUB_BASE_PREFIX$chapterDir"
+        val renderKey = "$safeIdx|$fontSizePx|$bgHex|$textHex|$accentHex"
         currentChapterPathState[0] = chapterPath
         loading = true
         val html = withContext(Dispatchers.IO) {
-            val raw = epub.zipFile.getEntry(chapterPath)?.let { entry ->
-                epub.zipFile.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            }.orEmpty()
+            val raw = epub.zip.readEntryText(chapterPath)
             injectOfflineReaderStyle(raw, bgHex, textHex, accentHex, fontSizePx)
         }
-        chapterHtml = html
+        loadedChapter = LoadedEpubChapter(key = renderKey, baseUrl = baseUrl, html = html)
         loading = false
         latestOnUpdateProgress(
             latestProgress.copy(
@@ -336,20 +396,15 @@ fun EpubVaultViewer(
                             .padding(24.dp),
                     )
                 }
-                loading && chapterHtml == null -> {
+                loading && loadedChapter == null -> {
                     CircularProgressIndicator(
                         color = colors.accent,
                         modifier = Modifier.align(Alignment.Center),
                     )
                 }
-                chapterHtml != null && parsedEpub != null -> {
+                loadedChapter != null && parsedEpub != null -> {
                     val epub = parsedEpub!!
-                    val safeIdx = currentChapterIndex.coerceIn(0, epub.chapters.lastIndex)
-                    val chapterPath = epub.chapters[safeIdx].zipEntryPath
-                    val chapterDir = chapterPath.substringBeforeLast('/', "").let {
-                        if (it.isEmpty()) "" else "$it/"
-                    }
-                    val baseUrl = "$EPUB_BASE_PREFIX$chapterDir"
+                    val currentLoaded = loadedChapter!!
 
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
@@ -427,19 +482,13 @@ fun EpubVaultViewer(
                                         if (reqUri != null && reqUri.host == EPUB_LOCAL_HOST) {
                                             val rawPath = reqUri.path?.trimStart('/') ?: ""
                                             val normalized = normalizeZipPath(rawPath)
-                                            val entry = epub.zipFile.getEntry(normalized)
-                                                ?: epub.zipFile.getEntry(decodePathSafe(normalized))
-                                            if (entry != null && !entry.isDirectory) {
-                                                val bytes = runCatching {
-                                                    epub.zipFile.getInputStream(entry).use { it.readBytes() }
-                                                }.getOrNull()
-                                                if (bytes != null) {
-                                                    return WebResourceResponse(
-                                                        guessMimeType(normalized),
-                                                        "UTF-8",
-                                                        ByteArrayInputStream(bytes),
-                                                    )
-                                                }
+                                            val bytes = epub.zip.readEntryBytes(normalized, decodePathSafe(normalized))
+                                            if (bytes != null) {
+                                                return WebResourceResponse(
+                                                    guessMimeType(normalized),
+                                                    "UTF-8",
+                                                    ByteArrayInputStream(bytes),
+                                                )
                                             }
                                         }
                                         // 拦截任何非本地解压资源请求
@@ -455,10 +504,9 @@ fun EpubVaultViewer(
                         update = { webView ->
                             webViewHolder[0] = webView
                             webView.setBackgroundColor(colors.background.toArgb())
-                            val tag = "$safeIdx|$fontSizePx|$bgHex|$textHex"
-                            if (webView.tag != tag) {
-                                webView.tag = tag
-                                webView.loadDataWithBaseURL(baseUrl, chapterHtml ?: "", "text/html", "UTF-8", null)
+                            if (webView.tag != currentLoaded.key) {
+                                webView.tag = currentLoaded.key
+                                webView.loadDataWithBaseURL(currentLoaded.baseUrl, currentLoaded.html, "text/html", "UTF-8", null)
                             }
                         },
                     )
@@ -567,10 +615,15 @@ fun EpubVaultViewer(
 private fun loadEpubFromUri(context: Context, item: VaultResourceItem): ParsedEpub {
     val target = VaultCodec.prepareCachedVaultFile(context, "vault_epub", "epub", item)
     val zip = ZipFile(target)
-    val opfPath = parseContainerOpfPath(zip) ?: error("找不到 META-INF/container.xml 中的 OPF 路径")
-    val opfDir = opfPath.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
-    val chapters = parseOpfChapters(zip, opfPath, opfDir)
-    return ParsedEpub(zipFile = zip, chapters = chapters)
+    return try {
+        val opfPath = parseContainerOpfPath(zip) ?: error("找不到 META-INF/container.xml 中的 OPF 路径")
+        val opfDir = opfPath.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
+        val chapters = parseOpfChapters(zip, opfPath, opfDir)
+        ParsedEpub(zip = SafeEpubZip(zip), chapters = chapters)
+    } catch (e: Throwable) {
+        runCatching { zip.close() }
+        throw e
+    }
 }
 
 private fun parseContainerOpfPath(zip: ZipFile): String? {

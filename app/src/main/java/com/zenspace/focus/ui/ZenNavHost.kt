@@ -10,6 +10,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -27,6 +28,8 @@ import com.zenspace.focus.ui.screens.PermissionGuideScreen
 import com.zenspace.focus.ui.screens.QuoteLibraryScreen
 import com.zenspace.focus.ui.screens.SettingsScreen
 import com.zenspace.focus.ui.screens.WhitelistSpacesScreen
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private object Routes {
     const val HOME = "home"
@@ -44,7 +47,10 @@ private object Routes {
 
 @Composable
 fun ZenNavHost(viewModel: MainViewModel) {
-    val activeFocusState by viewModel.activeFocusState.collectAsStateWithLifecycle()
+    // 顶层仅订阅 isActive 布尔切换，避免 1Hz 倒计时触发整棵导航树重组
+    val isFocusActiveState by remember(viewModel) {
+        viewModel.activeFocusState.map { it.isActive }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.activeFocusState.value.isActive)
     val prefs by viewModel.userPrefs.collectAsStateWithLifecycle()
     val activeNotePair by viewModel.activeNoteState.collectAsStateWithLifecycle()
     val spaces by viewModel.whitelistSpaces.collectAsStateWithLifecycle()
@@ -72,11 +78,12 @@ fun ZenNavHost(viewModel: MainViewModel) {
 
     // 专注状态与主页之间平滑淡入淡出过渡
     Crossfade(
-        targetState = activeFocusState.isActive,
+        targetState = isFocusActiveState,
         animationSpec = tween(durationMillis = 320),
         label = "active_focus_crossfade",
     ) { isFocusActive ->
         if (isFocusActive) {
+            val activeFocusState by viewModel.activeFocusState.collectAsStateWithLifecycle()
             val activeSpaceName = spaces.firstOrNull { it.id == activeFocusState.spaceId }?.name
             val currentSessionId = activeFocusState.sessionId
             val restoredNoteText = if (currentSessionId != null && activeNotePair.first == currentSessionId) {

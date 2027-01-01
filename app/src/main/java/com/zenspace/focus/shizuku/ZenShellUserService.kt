@@ -151,10 +151,31 @@ class ZenShellUserService : IZenShellService.Stub() {
             process = ProcessBuilder(*cmd)
                 .redirectErrorStream(false)
                 .start()
+            val proc = process
             val stdoutBytes = ByteArrayOutputStream()
+            val outThread = Thread {
+                runCatching {
+                    proc.inputStream.use { out ->
+                        val buf = ByteArray(1024)
+                        var total = 0
+                        while (true) {
+                            val read = out.read(buf)
+                            if (read == -1) break
+                            if (total < MAX_OUTPUT_BYTES) {
+                                val toWrite = minOf(read, MAX_OUTPUT_BYTES - total)
+                                stdoutBytes.write(buf, 0, toWrite)
+                                total += toWrite
+                            }
+                        }
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
             val errThread = Thread {
                 runCatching {
-                    process.errorStream.use { err ->
+                    proc.errorStream.use { err ->
                         val buf = ByteArray(1024)
                         while (err.read(buf) != -1) {
                             // discard stderr to avoid deadlock
@@ -165,22 +186,17 @@ class ZenShellUserService : IZenShellService.Stub() {
                 isDaemon = true
                 start()
             }
-            process.inputStream.use { out ->
-                val buf = ByteArray(1024)
-                while (true) {
-                    val read = out.read(buf)
-                    if (read == -1) break
-                    stdoutBytes.write(buf, 0, read)
-                }
-            }
-            val finished = process.waitFor(3, TimeUnit.SECONDS)
-            errThread.join(300L)
+            val finished = proc.waitFor(3, TimeUnit.SECONDS)
             if (!finished) {
-                process.destroyForcibly()
+                proc.destroyForcibly()
+                outThread.join(300L)
+                errThread.join(300L)
                 Log.w(TAG, "Command timed out: ${cmd.joinToString(" ")}")
                 false to ""
             } else {
-                (process.exitValue() == 0) to stdoutBytes.toString(Charsets.UTF_8.name())
+                outThread.join(500L)
+                errThread.join(300L)
+                (proc.exitValue() == 0) to stdoutBytes.toString(Charsets.UTF_8.name())
             }
         } catch (e: Throwable) {
             process?.destroyForcibly()
@@ -194,6 +210,7 @@ class ZenShellUserService : IZenShellService.Stub() {
         private const val STRATEGY_NONE = 0
         private const val STRATEGY_DISABLE_FOR_SETUP = 1
         private const val STRATEGY_SEND_DISABLE_FLAG = 2
+        private const val MAX_OUTPUT_BYTES = 256 * 1024
         private val SAFE_NAME_REGEX = Regex("^[a-zA-Z0-9._]+$")
     }
 }

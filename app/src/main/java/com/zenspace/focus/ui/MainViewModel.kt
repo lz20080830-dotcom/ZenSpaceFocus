@@ -35,8 +35,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -215,44 +217,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            val current = prefs.vaultPreselectedResources.toMutableList()
-            val existingUris = current.map { it.uriString }.toHashSet()
-            val rejectedVideos = mutableListOf<String>()
-            val rejectedUnsupported = mutableListOf<String>()
+            val (current, rejectedVideos, rejectedUnsupported) = withContext(Dispatchers.IO) {
+                val list = prefs.vaultPreselectedResources.toMutableList()
+                val existingUris = list.map { it.uriString }.toHashSet()
+                val badVideos = mutableListOf<String>()
+                val badUnsupported = mutableListOf<String>()
 
-            for (uri in uris) {
-                val (displayName, sizeBytes) = VaultCodec.queryMeta(app, uri)
-                val mimeType = app.contentResolver.getType(uri).orEmpty()
-                val fileType = VaultCodec.detectFileType(displayName, mimeType)
+                for (uri in uris) {
+                    val (displayName, sizeBytes) = VaultCodec.queryMeta(app, uri)
+                    val mimeType = app.contentResolver.getType(uri).orEmpty()
+                    val fileType = VaultCodec.detectFileType(displayName, mimeType)
 
-                if (fileType == null) {
-                    rejectedUnsupported.add(displayName)
-                    continue
-                }
-                if (fileType.isVideo && !videoAllowed) {
-                    rejectedVideos.add(displayName)
-                    continue
-                }
+                    if (fileType == null) {
+                        badUnsupported.add(displayName)
+                        continue
+                    }
+                    if (fileType.isVideo && !videoAllowed) {
+                        badVideos.add(displayName)
+                        continue
+                    }
 
-                runCatching {
-                    app.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
-                }
-
-                val uriStr = uri.toString()
-                if (existingUris.add(uriStr)) {
-                    current.add(
-                        VaultResourceItem(
-                            uriString = uriStr,
-                            displayName = displayName,
-                            mimeType = mimeType,
-                            fileType = fileType,
-                            sizeBytes = sizeBytes,
+                    runCatching {
+                        app.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION,
                         )
-                    )
+                    }
+
+                    val uriStr = uri.toString()
+                    if (existingUris.add(uriStr)) {
+                        list.add(
+                            VaultResourceItem(
+                                uriString = uriStr,
+                                displayName = displayName,
+                                mimeType = mimeType,
+                                fileType = fileType,
+                                sizeBytes = sizeBytes,
+                            )
+                        )
+                    }
                 }
+                Triple(list, badVideos, badUnsupported)
             }
 
             repo.prefs.setVaultPreselectedResources(current)

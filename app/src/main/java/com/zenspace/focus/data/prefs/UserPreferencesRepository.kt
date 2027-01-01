@@ -403,7 +403,7 @@ class UserPreferencesRepository(context: Context) {
             it.remove(Keys.VAULT_ACTIVE_JSON)
             it.remove(Keys.ACTIVE_NOTE_SESSION_ID)
             it.remove(Keys.ACTIVE_NOTE_TEXT)
-            it[Keys.STATUS_BAR_DISABLED] = false
+            // 保留 STATUS_BAR_DISABLED 标志，仅在 Shizuku 实际确认解锁状态栏后显式清零
         }
     }
 

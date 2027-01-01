@@ -17,6 +17,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 /**
  * 接收每日固定 00:25 提前提醒（无声强弹窗 + 无声高优通知）与 00:30–06:00 自动超禅触发广播。
@@ -40,14 +42,20 @@ class NightAutoZenReceiver : BroadcastReceiver() {
 
                 when (action) {
                     NightAutoZenScheduler.ACTION_NIGHT_REMINDER -> {
-                        NightReminderOverlayManager.show(
-                            context = app,
-                            badgeText = "00:25 · 夜间自动超禅提醒",
-                            titleText = "5 分钟后将自动进入超禅",
-                            bodyText = "00:30 将自动开启超禅并锁定至 06:00，期间不可退出或修改。\n请提前保存进度、收尾手头事务。",
-                            themeId = prefs.themeId,
-                        )
-                        postSilentPreFocusReminderNotification(app)
+                        val plannedStartMs = intent.getLongExtra(NightAutoZenScheduler.EXTRA_PLANNED_START_MS, -1L)
+                        val isStale = plannedStartMs > 0L && System.currentTimeMillis() >= plannedStartMs
+                        if (!isStale) {
+                            NightReminderOverlayManager.show(
+                                context = app,
+                                badgeText = "00:25 · 夜间自动超禅提醒",
+                                titleText = "5 分钟后将自动进入超禅",
+                                bodyText = "00:30 将自动开启超禅并锁定至 06:00，期间不可退出或修改。\n请提前保存进度、收尾手头事务。",
+                                themeId = prefs.themeId,
+                            )
+                            postSilentPreFocusReminderNotification(app)
+                        } else {
+                            Log.i(TAG, "Skipped stale night reminder broadcast")
+                        }
                         NightAutoZenScheduler.scheduleNextReminder(app)
                     }
                     NightAutoZenScheduler.ACTION_NIGHT_START -> {
@@ -55,7 +63,16 @@ class NightAutoZenReceiver : BroadcastReceiver() {
                         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                         nm?.cancel(REMINDER_NOTIFICATION_ID)
 
-                        val targetEndMs = NightAutoZenScheduler.computeTargetEndTimestampMs()
+                        val plannedEndMs = intent.getLongExtra(NightAutoZenScheduler.EXTRA_PLANNED_END_MS, -1L)
+                        val targetEndMs = NightAutoZenScheduler.resolveActiveNightEndMs(
+                            now = ZonedDateTime.now(ZoneId.systemDefault()),
+                            plannedEndMs = plannedEndMs,
+                        )
+                        if (targetEndMs == null) {
+                            Log.i(TAG, "Discarded expired night auto-zen broadcast")
+                            NightAutoZenScheduler.scheduleNextStart(app)
+                            return@launch
+                        }
                         val currentSnapshot = app.repository.prefs.getActiveSessionOnce()
                         val alreadyInLongerSuperZen = currentSnapshot != null &&
                             !currentSnapshot.isExpired() &&

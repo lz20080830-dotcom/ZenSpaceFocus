@@ -20,8 +20,7 @@ class FocusRecoveryManager(
         val statusBarFlag = repository.prefs.isStatusBarDisabledFlagSet()
 
         if (snapshot == null) {
-            if (statusBarFlag) {
-                shizukuController.setStatusBarDisabled(false)
+            if (statusBarFlag && shizukuController.setStatusBarDisabled(false)) {
                 repository.prefs.setStatusBarDisabledFlag(false)
             }
             DndPolicyManager(context, repository.prefs).restoreOrphanedBackup()
@@ -29,8 +28,7 @@ class FocusRecoveryManager(
         }
 
         if (snapshot.isExpired()) {
-            if (statusBarFlag) {
-                shizukuController.setStatusBarDisabled(false)
+            if (statusBarFlag && shizukuController.setStatusBarDisabled(false)) {
                 repository.prefs.setStatusBarDisabledFlag(false)
             }
             DndPolicyManager(context, repository.prefs).restore(snapshot.previousDndFilter)
@@ -48,13 +46,28 @@ class FocusRecoveryManager(
     /**
      * 供设置页在非专注状态下手动触发一次安全复位（恢复状态栏）。
      */
+    /** Shizuku 重新连上时自动检查并释放残留的状态栏锁 */
+    suspend fun recoverOrphanedStatusBarIfIdle() = withContext(Dispatchers.IO) {
+        if (!repository.prefs.isStatusBarDisabledFlagSet()) return@withContext
+        val snapshot = repository.prefs.getActiveSessionOnce()
+        if (snapshot != null && !snapshot.isExpired()) return@withContext
+        if (shizukuController.setStatusBarDisabled(false)) {
+            repository.prefs.setStatusBarDisabledFlag(false)
+        }
+    }
+
     suspend fun manualSafetyResetIfIdle(): Boolean = withContext(Dispatchers.IO) {
         val snapshot = repository.prefs.getActiveSessionOnce()
         if (snapshot != null && !snapshot.isExpired()) {
             return@withContext false
         }
-        shizukuController.setStatusBarDisabled(false)
-        repository.prefs.setStatusBarDisabledFlag(false)
-        true
+        val wasFlagged = repository.prefs.isStatusBarDisabledFlagSet()
+        val unlocked = shizukuController.setStatusBarDisabled(false)
+        if (unlocked || !wasFlagged) {
+            repository.prefs.setStatusBarDisabledFlag(false)
+            true
+        } else {
+            false
+        }
     }
 }

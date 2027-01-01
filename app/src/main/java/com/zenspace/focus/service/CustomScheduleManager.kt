@@ -26,6 +26,8 @@ object CustomScheduleManager {
     const val ACTION_CUSTOM_REMINDER = "com.zenspace.focus.action.CUSTOM_SCHEDULE_REMINDER"
     const val ACTION_CUSTOM_START = "com.zenspace.focus.action.CUSTOM_SCHEDULE_START"
     const val EXTRA_SCHEDULE_ID = "extra_schedule_id"
+    const val EXTRA_PLANNED_END_MS = "extra_planned_end_ms"
+    const val EXTRA_PLANNED_START_MS = "extra_planned_start_ms"
 
     private const val REQ_CODE_BASE = 40000
 
@@ -44,12 +46,14 @@ object CustomScheduleManager {
             return
         }
 
+        val plannedEndMs = computeEndForStart(rule, nextStart).toInstant().toEpochMilli()
         scheduleExact(
             context = context,
             triggerAtMillis = nextStart.toInstant().toEpochMilli(),
             action = ACTION_CUSTOM_START,
             ruleId = rule.id,
             requestCode = startReqCode(rule.id),
+            plannedEndMs = plannedEndMs,
         )
 
         if (rule.remindBefore5Min) {
@@ -61,6 +65,7 @@ object CustomScheduleManager {
                     action = ACTION_CUSTOM_REMINDER,
                     ruleId = rule.id,
                     requestCode = reminderReqCode(rule.id),
+                    plannedStartMs = nextReminder.plusMinutes(5).toInstant().toEpochMilli(),
                 )
             } else {
                 cancelSingle(context, ACTION_CUSTOM_REMINDER, rule.id, reminderReqCode(rule.id))
@@ -80,6 +85,7 @@ object CustomScheduleManager {
             action = ACTION_CUSTOM_START,
             ruleId = rule.id,
             requestCode = startReqCode(rule.id),
+            plannedEndMs = computeEndForStart(rule, nextStart).toInstant().toEpochMilli(),
         )
     }
 
@@ -93,6 +99,7 @@ object CustomScheduleManager {
             action = ACTION_CUSTOM_REMINDER,
             ruleId = rule.id,
             requestCode = reminderReqCode(rule.id),
+            plannedStartMs = nextReminder.plusMinutes(5).toInstant().toEpochMilli(),
         )
     }
 
@@ -116,21 +123,53 @@ object CustomScheduleManager {
      * 计算本规则从触发时刻起对应的目标结束时间戳。
      * 若结束时刻 <= 开始时刻，则视为跨午夜至次日结束时刻。
      */
+    fun computeEndForStart(rule: ScheduledFocusEntity, start: ZonedDateTime): ZonedDateTime {
+        val startTime = LocalTime.of(rule.startHour.coerceIn(0, 23), rule.startMinute.coerceIn(0, 59))
+        val endTime = LocalTime.of(rule.endHour.coerceIn(0, 23), rule.endMinute.coerceIn(0, 59))
+        val spansMidnight = !endTime.isAfter(startTime)
+        val endDate = if (spansMidnight) start.toLocalDate().plusDays(1) else start.toLocalDate()
+        return ZonedDateTime.of(endDate, endTime, start.zone)
+    }
+
+    /**
+     * 严格解析本次闹钟对应的当前有效专注窗口结束时间；若闹钟因省电/关机延迟到窗口已结束，
+     * 返回 null 以丢弃过期触发，杜绝顺延次日导致 24–30 小时误锁。
+     */
+    fun resolveActiveWindowEndMs(
+        rule: ScheduledFocusEntity,
+        now: ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault()),
+        plannedEndMs: Long = -1L,
+    ): Long? {
+        val nowMs = now.toInstant().toEpochMilli()
+        if (plannedEndMs > 0L) {
+            return if (nowMs < plannedEndMs - 30_000L) plannedEndMs else null
+        }
+        val zone = now.zone
+        val startTime = LocalTime.of(rule.startHour.coerceIn(0, 23), rule.startMinute.coerceIn(0, 59))
+        for (dayOffset in -1L..0L) {
+            val baseDate = now.toLocalDate().plusDays(dayOffset)
+            if (!isDayEnabled(rule.daysMask, baseDate.dayOfWeek)) continue
+            val startZdt = ZonedDateTime.of(baseDate, startTime, zone)
+            val endZdt = computeEndForStart(rule, startZdt)
+            if (!now.isBefore(startZdt.minusMinutes(2)) && now.isBefore(endZdt.minusSeconds(30))) {
+                return endZdt.toInstant().toEpochMilli()
+            }
+        }
+        return null
+    }
+
     fun computeTargetEndTimestampMs(
         rule: ScheduledFocusEntity,
         now: ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault()),
     ): Long {
-        val zone = now.zone
-        val startTime = LocalTime.of(rule.startHour.coerceIn(0, 23), rule.startMinute.coerceIn(0, 59))
-        val endTime = LocalTime.of(rule.endHour.coerceIn(0, 23), rule.endMinute.coerceIn(0, 59))
-        val spansMidnight = !endTime.isAfter(startTime)
-
-        val candidateDate = if (spansMidnight) now.toLocalDate().plusDays(1) else now.toLocalDate()
-        var target = ZonedDateTime.of(candidateDate, endTime, zone)
-        if (!target.isAfter(now)) {
-            target = target.plusDays(1)
-        }
-        return target.toInstant().toEpochMilli()
+        resolveActiveWindowEndMs(rule, now)?.let { return it }
+        val nextStart = nextStartZonedDateTime(rule, now.minusMinutes(1))
+            ?: ZonedDateTime.of(
+                now.toLocalDate(),
+                LocalTime.of(rule.startHour.coerceIn(0, 23), rule.startMinute.coerceIn(0, 59)),
+                now.zone,
+            )
+        return computeEndForStart(rule, nextStart).toInstant().toEpochMilli()
     }
 
     /**
@@ -226,9 +265,18 @@ object CustomScheduleManager {
         action: String,
         ruleId: Long,
         requestCode: Int,
+        plannedEndMs: Long = -1L,
+        plannedStartMs: Long = -1L,
     ) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val operation = buildReceiverPendingIntent(context, action, ruleId, requestCode)
+        val operation = buildReceiverPendingIntent(
+            context = context,
+            action = action,
+            ruleId = ruleId,
+            requestCode = requestCode,
+            plannedEndMs = plannedEndMs,
+            plannedStartMs = plannedStartMs,
+        )
         val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             am.canScheduleExactAlarms()
         } else {
@@ -259,10 +307,14 @@ object CustomScheduleManager {
         action: String,
         ruleId: Long,
         requestCode: Int,
+        plannedEndMs: Long = -1L,
+        plannedStartMs: Long = -1L,
     ): PendingIntent {
         val intent = Intent(context, CustomScheduleReceiver::class.java).apply {
             this.action = action
             putExtra(EXTRA_SCHEDULE_ID, ruleId)
+            if (plannedEndMs > 0L) putExtra(EXTRA_PLANNED_END_MS, plannedEndMs)
+            if (plannedStartMs > 0L) putExtra(EXTRA_PLANNED_START_MS, plannedStartMs)
         }
         return PendingIntent.getBroadcast(
             context,

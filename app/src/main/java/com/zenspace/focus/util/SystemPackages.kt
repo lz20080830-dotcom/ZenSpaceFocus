@@ -2,8 +2,10 @@ package com.zenspace.focus.util
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.provider.Settings
+import android.telecom.TelecomManager
 
 /**
  * 始终放行的系统核心包名与输入法防越狱判定：
@@ -94,13 +96,27 @@ object SystemPackages {
             ?: imeId.substringBefore('/').takeIf { it.isNotBlank() }
     }
 
-    fun isCallOrEmergency(packageName: String): Boolean {
+    fun isCallOrEmergency(packageName: String, context: Context? = null): Boolean {
         if (packageName in CALL_AND_EMERGENCY_PACKAGES) return true
+        if (context == null) return false
+        val defaultDialer = runCatching {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            tm?.defaultDialerPackage
+        }.getOrNull()
+        if (!defaultDialer.isNullOrBlank() && packageName == defaultDialer) return true
+
         val lower = packageName.lowercase()
-        return lower.contains("incallui") ||
+        val looksLikeCallOrEmergency = lower.contains("incallui") ||
             lower.contains("dialer") ||
             lower.contains("telecom") ||
             lower.contains("emergency")
+        if (!looksLikeCallOrEmergency) return false
+
+        // 仅允许系统预装通话/紧急组件命中关键词，防止第三方应用通过包名伪装绕过超禅锁定
+        return runCatching {
+            val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
+            (appInfo.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+        }.getOrDefault(false)
     }
 
     fun isAllowedInLightZen(
@@ -108,12 +124,13 @@ object SystemPackages {
         ownPackageName: String,
         userWhitelist: Set<String>,
         defaultImePackage: String? = null,
+        context: Context? = null,
     ): Boolean {
         if (packageName == ownPackageName) return true
         if (packageName in userWhitelist) return true
         if (defaultImePackage != null && packageName == defaultImePackage) return true
         if (packageName in LIGHT_ZEN_SYSTEM_ESSENTIALS) return true
-        if (isCallOrEmergency(packageName)) return true
+        if (isCallOrEmergency(packageName, context)) return true
         return false
     }
 
@@ -132,7 +149,7 @@ object SystemPackages {
         defaultImePackage: String? = getDefaultImePackage(context),
     ): Boolean {
         if (packageName == ownPackageName) return true
-        if (isCallOrEmergency(packageName)) return true
+        if (isCallOrEmergency(packageName, context)) return true
 
         // 放行锁屏/熄屏状态下的 Keyguard，避免锁屏界面无限抢焦点
         if (packageName == "com.android.systemui" && className != null) {

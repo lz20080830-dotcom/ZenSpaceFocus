@@ -1,19 +1,27 @@
 package com.zenspace.focus.service
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.zenspace.focus.data.prefs.UserPrefs
 import com.zenspace.focus.domain.model.SoundItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -30,8 +38,15 @@ class AmbientAudioPlayer(private val context: Context) {
 
     private val playerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var noisyReceiverRegistered = false
+    private var pausedByAudioFocus = false
+    private var duckFactor: Float = 1f
+
     private var activePlayer: MediaPlayer? = null
     private var incomingPlayer: MediaPlayer? = null
+    private var prepareJob: Job? = null
     private var loopWatchJob: Job? = null
 
     private var currentTrack: SoundItem? = null
@@ -41,6 +56,38 @@ class AmbientAudioPlayer(private val context: Context) {
     private var isEnabled: Boolean = false
     private var isCrossfading: Boolean = false
     private var crossfadeProgress: Float = 0f
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                pausedByAudioFocus = true
+                runCatching { if (activePlayer?.isPlaying == true) activePlayer?.pause() }
+                runCatching { if (incomingPlayer?.isPlaying == true) incomingPlayer?.pause() }
+            }
+        }
+    }
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                pausedByAudioFocus = true
+                runCatching { if (activePlayer?.isPlaying == true) activePlayer?.pause() }
+                runCatching { if (incomingPlayer?.isPlaying == true) incomingPlayer?.pause() }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                duckFactor = 0.25f
+                applyLiveVolume()
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                duckFactor = 1f
+                applyLiveVolume()
+                if (isEnabled && pausedByAudioFocus) {
+                    pausedByAudioFocus = false
+                    runCatching { if (activePlayer?.isPlaying == false) activePlayer?.start() }
+                }
+            }
+        }
+    }
 
     fun applyConfig(
         enabled: Boolean,
@@ -59,14 +106,16 @@ class AmbientAudioPlayer(private val context: Context) {
             return
         }
 
-        if (activePlayer != null && currentTrack?.id == track.id) {
+        if ((activePlayer != null || prepareJob?.isActive == true) && currentTrack?.id == track.id) {
             applyLiveVolume()
             if (abs(clampedSpeed - lastAppliedSpeed) >= 0.005f) {
                 applyLiveSpeed(clampedSpeed)
             }
-            runCatching {
-                if (activePlayer?.isPlaying == false) {
-                    activePlayer?.start()
+            if (!pausedByAudioFocus) {
+                runCatching {
+                    if (activePlayer?.isPlaying == false) {
+                        activePlayer?.start()
+                    }
                 }
             }
             return
@@ -75,27 +124,85 @@ class AmbientAudioPlayer(private val context: Context) {
         startTrack(track, clampedVol, clampedSpeed)
     }
 
+    private fun requestAudioFocus(): Boolean {
+        val am = audioManager ?: return true
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener(focusChangeListener)
+            .setWillPauseWhenDucked(false)
+            .build()
+        audioFocusRequest = req
+        return am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    private fun abandonAudioFocus() {
+        audioFocusRequest?.let { req ->
+            runCatching { audioManager?.abandonAudioFocusRequest(req) }
+        }
+        audioFocusRequest = null
+        pausedByAudioFocus = false
+        duckFactor = 1f
+    }
+
+    private fun registerNoisyReceiverIfNeeded() {
+        if (noisyReceiverRegistered) return
+        runCatching {
+            ContextCompat.registerReceiver(
+                context.applicationContext,
+                noisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            noisyReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterNoisyReceiverIfNeeded() {
+        if (!noisyReceiverRegistered) return
+        runCatching {
+            context.applicationContext.unregisterReceiver(noisyReceiver)
+        }
+        noisyReceiverRegistered = false
+    }
+
     private fun startTrack(track: SoundItem, volume: Float, speed: Float) {
         stop()
-        val player = createPreparedPlayer(track.rawResId, volume, speed) ?: return
-        activePlayer = player
+        isEnabled = true
         currentTrack = track
         currentVolume = volume
         currentSpeed = speed
         lastAppliedSpeed = speed
-        isCrossfading = false
-        crossfadeProgress = 0f
-
-        runCatching {
-            player.start()
-            applyPlaybackParams(player, speed)
-        }.onFailure {
-            Log.w(TAG, "Failed to start track ${track.id}", it)
-            stop()
+        if (!requestAudioFocus()) {
+            Log.w(TAG, "Audio focus not granted for track ${track.id}")
             return
         }
-
-        startGaplessWatchLoop(track)
+        registerNoisyReceiverIfNeeded()
+        prepareJob = playerScope.launch {
+            val effVol = (currentVolume * duckFactor).coerceIn(0f, 1f)
+            val player = createPreparedPlayer(track.rawResId, effVol) ?: return@launch
+            if (!isActive || !isEnabled || currentTrack?.id != track.id) {
+                releasePlayerQuietly(player)
+                return@launch
+            }
+            activePlayer = player
+            isCrossfading = false
+            crossfadeProgress = 0f
+            runCatching {
+                player.setVolume((currentVolume * duckFactor).coerceIn(0f, 1f), (currentVolume * duckFactor).coerceIn(0f, 1f))
+                player.start()
+                applyPlaybackParams(player, currentSpeed)
+                lastAppliedSpeed = currentSpeed
+            }.onFailure {
+                Log.w(TAG, "Failed to start track ${track.id}", it)
+                stop()
+                return@launch
+            }
+            startGaplessWatchLoop(track)
+        }
     }
 
     private fun startGaplessWatchLoop(track: SoundItem) {
@@ -117,10 +224,13 @@ class AmbientAudioPlayer(private val context: Context) {
                 val safeSpeed = currentSpeed.coerceIn(UserPrefs.MIN_SPEED, UserPrefs.MAX_SPEED)
                 val remainingWallMs = ((durationMs - positionMs).coerceAtLeast(0) / safeSpeed).toLong()
 
-                if (!playing || remainingWallMs <= crossfadeWallMs) {
+                if (pausedByAudioFocus) {
+                    delay(500L)
+                } else if (!playing || remainingWallMs <= crossfadeWallMs) {
                     performCrossfadeSwap(track, crossfadeWallMs)
                 } else {
-                    delay(WATCH_INTERVAL_MS)
+                    val sleepMs = (remainingWallMs - crossfadeWallMs).coerceIn(WATCH_INTERVAL_MS, 2500L)
+                    delay(sleepMs)
                 }
             }
         }
@@ -128,7 +238,7 @@ class AmbientAudioPlayer(private val context: Context) {
 
     private suspend fun performCrossfadeSwap(track: SoundItem, crossfadeWallMs: Long) {
         val outgoing = activePlayer ?: return
-        val next = createPreparedPlayer(track.rawResId, initialVolume = 0f, speed = currentSpeed) ?: run {
+        val next = createPreparedPlayer(track.rawResId, initialVolume = 0f) ?: run {
             // 兜底：若创建新播放器失败，直接复位当前播放器继续播
             runCatching {
                 outgoing.seekTo(0)
@@ -172,7 +282,8 @@ class AmbientAudioPlayer(private val context: Context) {
         }
 
         // 交叉淡化完成：新播放器转正，旧播放器平滑释放
-        runCatching { next.setVolume(currentVolume, currentVolume) }
+        val finalVol = (currentVolume * duckFactor).coerceIn(0f, 1f)
+        runCatching { next.setVolume(finalVol, finalVol) }
         activePlayer = next
         incomingPlayer = null
         isCrossfading = false
@@ -181,19 +292,21 @@ class AmbientAudioPlayer(private val context: Context) {
     }
 
     private fun applyLiveVolume() {
+        val effective = (currentVolume * duckFactor).coerceIn(0f, 1f)
         if (isCrossfading && activePlayer != null && incomingPlayer != null) {
             applyCrossfadeGains(activePlayer!!, incomingPlayer!!, crossfadeProgress)
         } else {
             runCatching {
-                activePlayer?.setVolume(currentVolume, currentVolume)
+                activePlayer?.setVolume(effective, effective)
             }
         }
     }
 
     private fun applyCrossfadeGains(outgoing: MediaPlayer, incoming: MediaPlayer, t: Float) {
+        val effective = (currentVolume * duckFactor).coerceIn(0f, 1f)
         // 等功率曲线：cos(t * PI/2) 与 sin(t * PI/2)，确保接缝总能量恒定无音量低谷
-        val outGain = (cos(t * PI / 2.0) * currentVolume).toFloat().coerceIn(0f, 1f)
-        val inGain = (sin(t * PI / 2.0) * currentVolume).toFloat().coerceIn(0f, 1f)
+        val outGain = (cos(t * PI / 2.0) * effective).toFloat().coerceIn(0f, 1f)
+        val inGain = (sin(t * PI / 2.0) * effective).toFloat().coerceIn(0f, 1f)
         runCatching { outgoing.setVolume(outGain, outGain) }
         runCatching { incoming.setVolume(inGain, inGain) }
     }
@@ -204,9 +317,9 @@ class AmbientAudioPlayer(private val context: Context) {
         applyPlaybackParams(incomingPlayer, speed)
     }
 
-    private fun createPreparedPlayer(rawResId: Int, initialVolume: Float, speed: Float): MediaPlayer? {
-        return try {
-            val afd = context.resources.openRawResourceFd(rawResId) ?: return null
+    private suspend fun createPreparedPlayer(rawResId: Int, initialVolume: Float): MediaPlayer? = withContext(Dispatchers.IO) {
+        try {
+            val afd = context.resources.openRawResourceFd(rawResId) ?: return@withContext null
             val player = MediaPlayer()
             try {
                 player.setAudioAttributes(
@@ -220,6 +333,10 @@ class AmbientAudioPlayer(private val context: Context) {
                 player.isLooping = false
                 player.setVolume(initialVolume, initialVolume)
                 player.prepare()
+                if (!isActive) {
+                    releasePlayerQuietly(player)
+                    return@withContext null
+                }
                 player
             } catch (inner: Throwable) {
                 runCatching { afd.close() }
@@ -245,6 +362,8 @@ class AmbientAudioPlayer(private val context: Context) {
     }
 
     fun stop() {
+        prepareJob?.cancel()
+        prepareJob = null
         loopWatchJob?.cancel()
         loopWatchJob = null
         isCrossfading = false
@@ -254,6 +373,14 @@ class AmbientAudioPlayer(private val context: Context) {
         activePlayer = null
         incomingPlayer = null
         currentTrack = null
+        unregisterNoisyReceiverIfNeeded()
+        abandonAudioFocus()
+    }
+
+    fun release() {
+        isEnabled = false
+        stop()
+        playerScope.cancel()
     }
 
     private fun releasePlayerQuietly(player: MediaPlayer?) {

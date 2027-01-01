@@ -45,6 +45,12 @@ class ZenFocusApp : Application() {
         repository = FocusRepository(this, database, prefs)
         shizukuController = ShizukuController(this)
         recoveryManager = FocusRecoveryManager(this, repository, shizukuController)
+        shizukuController.onBinderReady = {
+            appScope.launch {
+                runCatching { recoveryManager.recoverOrphanedStatusBarIfIdle() }
+                    .onFailure { Log.w(TAG, "recoverOrphanedStatusBarIfIdle failed", it) }
+            }
+        }
 
         appScope.launch {
             runCatching {

@@ -36,6 +36,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
@@ -53,7 +55,10 @@ class FocusForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var tickerJob: Job? = null
     private var ambientObserveJob: Job? = null
+    private val sessionMutex = Mutex()
     private val isCompleting = AtomicBoolean(false)
+    @Volatile
+    private var latestStartId: Int = -1
 
     private lateinit var audioPlayer: AmbientAudioPlayer
     private lateinit var overlayManager: SuperZenOverlayManager
@@ -76,6 +81,7 @@ class FocusForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         when (intent?.action) {
             ACTION_START -> {
                 val mode = FocusMode.fromNameOrDefault(intent.getStringExtra(EXTRA_MODE))
@@ -84,7 +90,7 @@ class FocusForegroundService : Service() {
                 val approxEndTs = System.currentTimeMillis() + durationMin * 60_000L
                 startForegroundSafe(buildNotification("${mode.displayName}进行中", durationMin * 60_000L, approxEndTs))
                 serviceScope.launch {
-                    beginNewSession(mode, durationMin, spaceId)
+                    sessionMutex.withLock { beginNewSession(mode, durationMin, spaceId) }
                 }
             }
             ACTION_START_UNTIL -> {
@@ -95,24 +101,24 @@ class FocusForegroundService : Service() {
                 val remaining = (endTs - System.currentTimeMillis()).coerceAtLeast(60_000L)
                 startForegroundSafe(buildNotification("${mode.displayName}进行中", remaining, endTs))
                 serviceScope.launch {
-                    beginNewSessionUntil(mode, endTs, spaceId, isNightAutoZen)
+                    sessionMutex.withLock { beginNewSessionUntil(mode, endTs, spaceId, isNightAutoZen) }
                 }
             }
             ACTION_RESTORE -> {
                 startForegroundSafe(buildNotification("正在恢复专注状态", 0L))
                 serviceScope.launch {
-                    restoreExistingSession()
+                    sessionMutex.withLock { restoreExistingSession() }
                 }
             }
             ACTION_STOP_LIGHT_ZEN -> {
                 serviceScope.launch {
-                    stopLightZenEarly()
+                    sessionMutex.withLock { stopLightZenEarly() }
                 }
             }
             else -> {
                 startForegroundSafe(buildNotification("正在恢复专注状态", 0L))
                 serviceScope.launch {
-                    restoreExistingSession()
+                    sessionMutex.withLock { restoreExistingSession() }
                 }
             }
         }
@@ -305,26 +311,33 @@ class FocusForegroundService : Service() {
         }
 
         accessibilityWasDown = true
+        if (isAutoRepairingAccessibility.get()) return
         val elapsed = SystemClock.elapsedRealtime()
-        val shizukuReady = app.shizukuController.refreshStatus() == ShizukuStatus.READY
-        if (shizukuReady && elapsed - lastAccessibilityAutoRepairElapsedMs >= 30_000L) {
+        if (elapsed - lastAccessibilityAutoRepairElapsedMs >= 30_000L) {
             if (isAutoRepairingAccessibility.compareAndSet(false, true)) {
                 lastAccessibilityAutoRepairElapsedMs = elapsed
-                serviceScope.launch {
+                serviceScope.launch(Dispatchers.IO) {
                     try {
-                        val result = app.shizukuController.repairAccessibilityService()
-                        if (result == AccessibilityRepairResult.REPAIRED ||
-                            result == AccessibilityRepairResult.ALREADY_BOUND
-                        ) {
-                            accessibilityWasDown = false
-                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                            nm?.cancel(ALERT_NOTIFICATION_ID)
-                        } else {
+                        val shizukuReady = app.shizukuController.refreshStatus() == ShizukuStatus.READY
+                        if (shizukuReady) {
+                            val result = app.shizukuController.repairAccessibilityService()
+                            if (result == AccessibilityRepairResult.REPAIRED ||
+                                result == AccessibilityRepairResult.ALREADY_BOUND
+                            ) {
+                                accessibilityWasDown = false
+                                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                                nm?.cancel(ALERT_NOTIFICATION_ID)
+                                return@launch
+                            }
+                        }
+                        withContext(Dispatchers.Main.immediate) {
                             triggerAccessibilityLostAlertThrottled()
                         }
                     } catch (t: Throwable) {
                         Log.w(TAG, "Auto accessibility repair failed", t)
-                        triggerAccessibilityLostAlertThrottled()
+                        withContext(Dispatchers.Main.immediate) {
+                            triggerAccessibilityLostAlertThrottled()
+                        }
                     } finally {
                         isAutoRepairingAccessibility.set(false)
                     }
@@ -332,7 +345,6 @@ class FocusForegroundService : Service() {
             }
             return
         }
-        if (isAutoRepairingAccessibility.get()) return
 
         triggerAccessibilityLostAlertThrottled()
     }
@@ -370,28 +382,34 @@ class FocusForegroundService : Service() {
     }
 
     private fun playAccessibilityLostChime() {
-        runCatching {
-            val afd = resources.openRawResourceFd(R.raw.alert_accessibility_lost) ?: return
-            val player = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                afd.close()
-                setOnCompletionListener { it.release() }
-                setOnErrorListener { mp, _, _ ->
-                    mp.release()
-                    true
+        serviceScope.launch(Dispatchers.IO) {
+            var player: MediaPlayer? = null
+            runCatching {
+                val afd = resources.openRawResourceFd(R.raw.alert_accessibility_lost) ?: return@launch
+                player = MediaPlayer()
+                afd.use { fd ->
+                    player!!.apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+                        setOnCompletionListener { it.release() }
+                        setOnErrorListener { mp, _, _ ->
+                            mp.release()
+                            true
+                        }
+                        prepare()
+                        setVolume(0.85f, 0.85f)
+                        start()
+                    }
                 }
-                prepare()
-                start()
+            }.onFailure {
+                runCatching { player?.release() }
+                Log.w(TAG, "Failed to play accessibility lost chime", it)
             }
-            player.setVolume(0.85f, 0.85f)
-        }.onFailure {
-            Log.w(TAG, "Failed to play accessibility lost chime", it)
         }
     }
 
@@ -426,10 +444,14 @@ class FocusForegroundService : Service() {
                     val needUnlockStatusBar = snapshot.mode == FocusMode.SUPER_ZEN ||
                         app.repository.prefs.isStatusBarDisabledFlagSet()
                     if (needUnlockStatusBar) {
-                        withTimeoutOrNull(2500L) {
+                        val unlocked = withTimeoutOrNull(3500L) {
                             app.shizukuController.setStatusBarDisabled(false)
+                        } ?: false
+                        if (unlocked || !app.repository.prefs.isStatusBarDisabledFlagSet()) {
+                            app.repository.prefs.setStatusBarDisabledFlag(false)
+                        } else {
+                            Log.w(TAG, "Status bar unlock unconfirmed; keeping flag for next Shizuku recovery")
                         }
-                        app.repository.prefs.setStatusBarDisabledFlag(false)
                     }
                 }.onFailure {
                     Log.w(TAG, "Failed to unlock status bar cleanly", it)
@@ -577,13 +599,18 @@ class FocusForegroundService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         nm?.cancel(ALERT_NOTIFICATION_ID)
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        val sid = latestStartId
+        if (sid > 0) {
+            stopSelfResult(sid)
+        } else {
+            stopSelf()
+        }
     }
 
     override fun onDestroy() {
         tickerJob?.cancel()
         ambientObserveJob?.cancel()
-        audioPlayer.stop()
+        audioPlayer.release()
         overlayManager.hideStatusBarShield()
         serviceScope.cancel()
         super.onDestroy()

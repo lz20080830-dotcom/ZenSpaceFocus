@@ -41,6 +41,9 @@ class ShizukuController(private val context: Context) {
     val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
 
     @Volatile
+    var onBinderReady: (() -> Unit)? = null
+
+    @Volatile
     private var shellService: IZenShellService? = null
 
     @Volatile
@@ -77,7 +80,11 @@ class ShizukuController(private val context: Context) {
         }
     }
 
-    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { refreshStatus() }
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        if (refreshStatus() == ShizukuStatus.READY) {
+            onBinderReady?.invoke()
+        }
+    }
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         shellService = null
         pendingBind?.complete(null)
@@ -86,8 +93,8 @@ class ShizukuController(private val context: Context) {
     }
     private val permissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, _ ->
-            if (requestCode == REQUEST_CODE) {
-                refreshStatus()
+            if (requestCode == REQUEST_CODE && refreshStatus() == ShizukuStatus.READY) {
+                onBinderReady?.invoke()
             }
         }
 
@@ -166,17 +173,23 @@ class ShizukuController(private val context: Context) {
 
     suspend fun setStatusBarDisabled(disabled: Boolean): Boolean = withContext(Dispatchers.IO) {
         val svc = getOrBindService() ?: return@withContext false
-        runCatching { svc.setStatusBarDisabled(disabled) }.getOrDefault(false)
+        withTimeoutOrNull(if (disabled) 4000L else 5000L) {
+            runCatching { svc.setStatusBarDisabled(disabled) }.getOrDefault(false)
+        } ?: false
     }
 
     suspend fun collapseStatusBar(): Boolean = withContext(Dispatchers.IO) {
         val svc = getOrBindService() ?: return@withContext false
-        runCatching { svc.collapseStatusBar() }.getOrDefault(false)
+        withTimeoutOrNull(3000L) {
+            runCatching { svc.collapseStatusBar() }.getOrDefault(false)
+        } ?: false
     }
 
     suspend fun forceStopPackage(packageName: String): Boolean = withContext(Dispatchers.IO) {
         val svc = getOrBindService() ?: return@withContext false
-        runCatching { svc.forceStopPackage(packageName) }.getOrDefault(false)
+        withTimeoutOrNull(4000L) {
+            runCatching { svc.forceStopPackage(packageName) }.getOrDefault(false)
+        } ?: false
     }
 
     suspend fun repairAccessibilityService(): AccessibilityRepairResult = withContext(Dispatchers.IO) {

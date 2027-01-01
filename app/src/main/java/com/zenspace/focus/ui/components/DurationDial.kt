@@ -87,6 +87,11 @@ import kotlin.math.sin
 
 private val QUICK_PRESET_MINUTES = listOf(15, 25, 45, 60, 120)
 
+private const val DIAL_TICK_COUNT = 120
+private val DIAL_TICK_ANGLES_DEG = FloatArray(DIAL_TICK_COUNT) { i -> -90f + i * 3f }
+private val DIAL_TICK_COS = FloatArray(DIAL_TICK_COUNT) { i -> cos(Math.toRadians(DIAL_TICK_ANGLES_DEG[i].toDouble())).toFloat() }
+private val DIAL_TICK_SIN = FloatArray(DIAL_TICK_COUNT) { i -> sin(Math.toRadians(DIAL_TICK_ANGLES_DEG[i].toDouble())).toFloat() }
+
 private val MILESTONE_MINUTES = setOf(
     5, 10, 15, 20, 25, 30, 45, 60,
     90, 120, 180, 240, 360, 480, 720, 1440, 2880, 4320,
@@ -168,6 +173,7 @@ fun DurationDial(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
 
+    val latestDurationMinutes by rememberUpdatedState(durationMinutes)
     val latestOnChange by rememberUpdatedState(onDurationChange)
     val latestOnDragActiveChange by rememberUpdatedState(onDragActiveChange)
 
@@ -213,7 +219,7 @@ fun DurationDial(
     DisposableEffect(Unit) {
         onDispose {
             latestOnDragActiveChange(false)
-            if (displayMinutes != durationMinutes) {
+            if (displayMinutes != latestDurationMinutes) {
                 latestOnChange(displayMinutes)
             }
         }
@@ -522,11 +528,12 @@ fun DurationDial(
                     style = Stroke(width = 1.dp.toPx()),
                 )
 
-                // 2. 120 根精密表盘刻度：拖动时指示球附近产生柔和磁吸外扩波纹
-                val totalTicks = 120
+                // 2. 120 根精密表盘刻度（查表复用三角函数，拖动时指示球附近产生柔和磁吸外扩波纹）
+                val totalTicks = DIAL_TICK_COUNT
                 for (i in 0 until totalTicks) {
-                    val angleDeg = -90f + i * 3f
-                    val angleRad = Math.toRadians(angleDeg.toDouble())
+                    val angleDeg = DIAL_TICK_ANGLES_DEG[i]
+                    val cosA = DIAL_TICK_COS[i]
+                    val sinA = DIAL_TICK_SIN[i]
                     val isCardinal = i % 15 == 0
                     val isMajor = i % 5 == 0
 
@@ -548,12 +555,12 @@ fun DurationDial(
                     val innerR = outerTickRadius - baseLen
                     val outerR = outerTickRadius + waveExtend
                     val start = Offset(
-                        x = center.x + (innerR * cos(angleRad)).toFloat(),
-                        y = center.y + (innerR * sin(angleRad)).toFloat(),
+                        x = center.x + innerR * cosA,
+                        y = center.y + innerR * sinA,
                     )
                     val end = Offset(
-                        x = center.x + (outerR * cos(angleRad)).toFloat(),
-                        y = center.y + (outerR * sin(angleRad)).toFloat(),
+                        x = center.x + outerR * cosA,
+                        y = center.y + outerR * sinA,
                     )
                     val isActive = (i.toFloat() / totalTicks) <= liveProgress + 0.002f
                     val tickColor = if (isActive) {

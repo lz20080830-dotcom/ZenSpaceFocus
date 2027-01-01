@@ -84,7 +84,10 @@ import androidx.compose.ui.unit.sp
 import com.zenspace.focus.domain.model.VaultProgress
 import com.zenspace.focus.domain.model.VaultResourceItem
 import com.zenspace.focus.ui.theme.ZenTheme
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.min
@@ -215,6 +218,10 @@ fun PdfVaultViewer(
             }
         }
         opened.onSuccess { holder ->
+            if (!isActive) {
+                withContext(Dispatchers.IO) { holder.close() }
+                return@LaunchedEffect
+            }
             safeRenderer = holder
             pageCount = holder.pageCount
             if (currentPage >= holder.pageCount && holder.pageCount > 0) {
@@ -236,7 +243,9 @@ fun PdfVaultViewer(
             safeRenderer = null
             pageCache.clear()
             bitmap = null
-            holder?.close()
+            if (holder != null) {
+                CoroutineScope(Dispatchers.IO).launch { holder.close() }
+            }
         }
     }
 
@@ -262,6 +271,7 @@ fun PdfVaultViewer(
         // 先命中的缓存页直接零延迟上屏
         val cached = pageCache[safePage]
         if (cached != null) {
+            errorMsg = null
             bitmap = cached
             loading = false
             latestOnUpdateProgress(latestProgress.copy(pdfPage = safePage))
@@ -271,6 +281,7 @@ fun PdfVaultViewer(
                 holder.renderPage(safePage, renderTargetWidth)
             }
             if (rendered != null) {
+                errorMsg = null
                 pageCache[safePage] = rendered
                 bitmap = rendered
                 loading = false

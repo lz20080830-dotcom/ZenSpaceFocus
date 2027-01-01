@@ -19,6 +19,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 /**
  * 接收用户自定义的定时专注（轻禅 / 超禅）提前 5 分钟无声强弹窗提醒与准点启动广播。
@@ -48,8 +50,14 @@ class CustomScheduleReceiver : BroadcastReceiver() {
 
                 when (action) {
                     CustomScheduleManager.ACTION_CUSTOM_REMINDER -> {
-                        val themeId = app.repository.prefs.userPrefsFlow.first().themeId
-                        showCustomSilentReminder(app, rule, themeId)
+                        val plannedStartMs = intent.getLongExtra(CustomScheduleManager.EXTRA_PLANNED_START_MS, -1L)
+                        val isStale = plannedStartMs > 0L && System.currentTimeMillis() >= plannedStartMs
+                        if (!isStale) {
+                            val themeId = app.repository.prefs.userPrefsFlow.first().themeId
+                            showCustomSilentReminder(app, rule, themeId)
+                        } else {
+                            Log.i(TAG, "Skipped stale reminder for ruleId=$ruleId")
+                        }
                         CustomScheduleManager.scheduleNextReminderAfterTrigger(app, rule)
                     }
                     CustomScheduleManager.ACTION_CUSTOM_START -> {
@@ -57,8 +65,18 @@ class CustomScheduleReceiver : BroadcastReceiver() {
                         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                         nm?.cancel(notificationIdFor(rule.id))
 
+                        val plannedEndMs = intent.getLongExtra(CustomScheduleManager.EXTRA_PLANNED_END_MS, -1L)
+                        val targetEndMs = CustomScheduleManager.resolveActiveWindowEndMs(
+                            rule = rule,
+                            now = ZonedDateTime.now(ZoneId.systemDefault()),
+                            plannedEndMs = plannedEndMs,
+                        )
+                        if (targetEndMs == null) {
+                            Log.i(TAG, "Discarded expired schedule start broadcast for ruleId=$ruleId")
+                            CustomScheduleManager.scheduleNextStartAfterTrigger(app, rule)
+                            return@launch
+                        }
                         val mode = rule.focusMode()
-                        val targetEndMs = CustomScheduleManager.computeTargetEndTimestampMs(rule)
                         val current = app.repository.prefs.getActiveSessionOnce()
                         val blockedByActiveSuperZen = current != null &&
                             !current.isExpired() &&

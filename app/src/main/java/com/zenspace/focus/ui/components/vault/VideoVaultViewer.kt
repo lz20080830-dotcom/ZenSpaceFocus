@@ -204,17 +204,24 @@ fun VideoVaultViewer(
         }
     }
 
-    // 每 2 秒自动记忆断点续播位置
+    // 仅在播放中且位置或倍速有变化时持久化进度，避免暂停时无意义刷写磁盘
     LaunchedEffect(exoPlayer) {
+        var lastSavedPosMs = initialProgress.videoPositionMs
+        var lastSavedSpeed = currentSpeed
         while (true) {
             delay(2000L)
-            if (isLocalUri && exoPlayer.currentPosition > 0L) {
-                latestOnUpdateProgress(
-                    latestProgress.copy(
-                        videoPositionMs = exoPlayer.currentPosition,
-                        videoSpeed = currentSpeed,
+            if (isLocalUri && exoPlayer.isPlaying) {
+                val pos = exoPlayer.currentPosition
+                if (pos > 0L && (kotlin.math.abs(pos - lastSavedPosMs) >= 1000L || currentSpeed != lastSavedSpeed)) {
+                    lastSavedPosMs = pos
+                    lastSavedSpeed = currentSpeed
+                    latestOnUpdateProgress(
+                        latestProgress.copy(
+                            videoPositionMs = pos,
+                            videoSpeed = currentSpeed,
+                        )
                     )
-                )
+                }
             }
         }
     }

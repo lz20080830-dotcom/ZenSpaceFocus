@@ -128,6 +128,7 @@ class FocusAccessibilityService : AccessibilityService() {
                             ownPackageName = packageName,
                             userWhitelist = state.allowedPackages,
                             defaultImePackage = defaultImePkg,
+                            context = this,
                         )
                     ) {
                         return
