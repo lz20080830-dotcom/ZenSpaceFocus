@@ -114,10 +114,12 @@ private class SafeEpubZip(private val zip: ZipFile) {
         }.getOrNull()
     }
 
-    fun close() = synchronized(lock) {
-        if (closed) return
-        closed = true
-        runCatching { zip.close() }
+    fun close() {
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            runCatching { zip.close() }
+        }
     }
 }
 
